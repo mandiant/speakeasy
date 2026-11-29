@@ -1,6 +1,8 @@
 # Copyright (C) 2020 FireEye, Inc. All Rights Reserved.
 
 import base64
+import hashlib
+import hmac
 import struct
 from typing import TYPE_CHECKING
 
@@ -21,6 +23,7 @@ if TYPE_CHECKING:
 BCRYPT_USE_SYSTEM_PREFERRED_RNG = 0x2
 BCRYPT_BLOCK_PADDING = 0x1
 BCRYPT_AUTH_MODE_CHAIN_CALLS_FLAG = 0x1
+BCRYPT_ALG_HANDLE_HMAC_FLAG = 0x8
 STATUS_DATA_ERROR = 0xC000003E
 STATUS_INVALID_BUFFER_SIZE = 0xC0000206
 STATUS_AUTH_TAG_MISMATCH = 0xC000A002
@@ -38,6 +41,13 @@ AES_BLOCK_LENGTH = 16
 AES_KEY_LENGTHS = (16, 24, 32)
 GCM_NONCE_LENGTH = 12
 GCM_TAG_LENGTHS = (12, 16, 1)
+HASH_ALGORITHMS = {
+    "MD5": hashlib.md5,
+    "SHA1": hashlib.sha1,
+    "SHA256": hashlib.sha256,
+    "SHA384": hashlib.sha384,
+    "SHA512": hashlib.sha512,
+}
 
 
 class Bcrypt(api.ApiHandler):
@@ -392,6 +402,137 @@ class Bcrypt(api.ApiHandler):
         if not emu.get_crypt_manager().delete_key(hKey):
             return ddk.STATUS_INVALID_HANDLE
         return ddk.STATUS_SUCCESS
+
+    @apihook("BCryptCreateHash", argc=7)
+    def BCryptCreateHash(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        NTSTATUS BCryptCreateHash(
+            BCRYPT_ALG_HANDLE hAlgorithm,
+            BCRYPT_HASH_HANDLE *phHash,
+            PUCHAR pbHashObject,
+            ULONG cbHashObject,
+            PUCHAR pbSecret,
+            ULONG cbSecret,
+            ULONG dwFlags
+        );
+
+        The hash state is kept by the handler, so pbHashObject is not used. A hash can be used again
+        after BCryptFinishHash, as with BCRYPT_HASH_REUSABLE_FLAG.
+        """
+        hAlgorithm, phHash, pbHashObject, cbHashObject, pbSecret, cbSecret, dwFlags = argv
+
+        alg_ctx = emu.get_crypt_manager().get_context(hAlgorithm)
+        if not alg_ctx:
+            return ddk.STATUS_INVALID_HANDLE
+        if not phHash:
+            return ddk.STATUS_INVALID_PARAMETER
+        hasher = self.new_hasher(alg_ctx, pbSecret, cbSecret)
+        if hasher is None:
+            return ddk.STATUS_NOT_SUPPORTED
+
+        hnd = emu.get_crypt_manager().create_hash(hasher)
+        self.write_ptr(phHash, hnd)
+        ctx.args["phHash"].display = hex(hnd)
+        return ddk.STATUS_SUCCESS
+
+    @apihook("BCryptHashData", argc=4)
+    def BCryptHashData(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        NTSTATUS BCryptHashData(
+            BCRYPT_HASH_HANDLE hHash,
+            PUCHAR pbInput,
+            ULONG cbInput,
+            ULONG dwFlags
+        );
+        """
+        hHash, pbInput, cbInput, dwFlags = argv
+
+        hasher = emu.get_crypt_manager().get_hash(hHash)
+        if hasher is None:
+            return ddk.STATUS_INVALID_HANDLE
+        cbInput &= 0xFFFFFFFF
+        if cbInput:
+            hasher.update(self.mem_read(pbInput, cbInput))
+        return ddk.STATUS_SUCCESS
+
+    @apihook("BCryptFinishHash", argc=4)
+    def BCryptFinishHash(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        NTSTATUS BCryptFinishHash(
+            BCRYPT_HASH_HANDLE hHash,
+            PUCHAR pbOutput,
+            ULONG cbOutput,
+            ULONG dwFlags
+        );
+        """
+        hHash, pbOutput, cbOutput, dwFlags = argv
+
+        h = emu.get_crypt_manager().get_hash_object(hHash)
+        if h is None:
+            return ddk.STATUS_INVALID_HANDLE
+        if not pbOutput or cbOutput & 0xFFFFFFFF != h.hasher.digest_size:
+            return ddk.STATUS_INVALID_PARAMETER
+        digest = h.finish()
+        self.mem_write(pbOutput, digest)
+        ctx.args["pbOutput"].display = digest.hex()
+        return ddk.STATUS_SUCCESS
+
+    @apihook("BCryptDestroyHash", argc=1)
+    def BCryptDestroyHash(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        NTSTATUS BCryptDestroyHash(
+            BCRYPT_HASH_HANDLE hHash
+        );
+        """
+        (hHash,) = argv
+        if not emu.get_crypt_manager().destroy_hash(hHash):
+            return ddk.STATUS_INVALID_HANDLE
+        return ddk.STATUS_SUCCESS
+
+    @apihook("BCryptHash", argc=7)
+    def BCryptHash(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        NTSTATUS BCryptHash(
+            BCRYPT_ALG_HANDLE hAlgorithm,
+            PUCHAR pbSecret,
+            ULONG cbSecret,
+            PUCHAR pbInput,
+            ULONG cbInput,
+            PUCHAR pbOutput,
+            ULONG cbOutput
+        );
+        """
+        hAlgorithm, pbSecret, cbSecret, pbInput, cbInput, pbOutput, cbOutput = argv
+
+        alg_ctx = emu.get_crypt_manager().get_context(hAlgorithm)
+        if not alg_ctx:
+            return ddk.STATUS_INVALID_HANDLE
+        hasher = self.new_hasher(alg_ctx, pbSecret, cbSecret)
+        if hasher is None:
+            return ddk.STATUS_NOT_SUPPORTED
+        if not pbOutput or cbOutput & 0xFFFFFFFF != hasher.digest_size:
+            return ddk.STATUS_INVALID_PARAMETER
+        cbInput &= 0xFFFFFFFF
+        if cbInput:
+            hasher.update(self.mem_read(pbInput, cbInput))
+        digest = hasher.digest()
+        self.mem_write(pbOutput, digest)
+        ctx.args["pbOutput"].display = digest.hex()
+        return ddk.STATUS_SUCCESS
+
+    def new_hasher(self, alg_ctx, pbSecret, cbSecret):
+        """
+        Make the hashlib object of a hash algorithm, or the hmac object of an algorithm that was
+        opened with BCRYPT_ALG_HANDLE_HMAC_FLAG. Return None for an algorithm that is not a hash.
+        """
+        new = HASH_ALGORITHMS.get(str(alg_ctx.ptype or "").upper())
+        if new is None:
+            return None
+        if not (alg_ctx.flags or 0) & BCRYPT_ALG_HANDLE_HMAC_FLAG:
+            return new()
+        cbSecret &= 0xFFFFFFFF
+        secret = self.mem_read(pbSecret, cbSecret) if cbSecret else b""
+        return hmac.new(secret, digestmod=new)
 
     @apihook("BCryptGenRandom", argc=4)
     def BCryptGenRandom(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
