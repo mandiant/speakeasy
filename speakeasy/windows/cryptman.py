@@ -227,10 +227,17 @@ class CryptoApiKey:
 
 
 class CryptHash:
-    """Represents a hash object of CryptCreateHash, with the hashlib object that keeps its state."""
+    """Represents a hash object of CryptCreateHash or BCryptCreateHash, with the object that keeps its state."""
 
     def __init__(self, hasher):
         self.hasher: Any = hasher
+        self.start: Any = hasher.copy()
+
+    def finish(self) -> bytes:
+        """Get the digest, and start the hash again from its secret, as a reusable CNG hash does."""
+        digest: bytes = self.hasher.digest()
+        self.hasher = self.start.copy()
+        return digest
 
 
 class CryptContext:
@@ -328,3 +335,13 @@ class CryptoManager:
         """Get the hashlib object of a hash handle, else None."""
         h = self.handles.get(hnd, CryptHash)
         return None if h is None else h.hasher
+
+    def get_hash_object(self, hnd) -> CryptHash | None:
+        """Get the hash object of a hash handle, else None."""
+        return self.handles.get(hnd, CryptHash)
+
+    def destroy_hash(self, hnd) -> bool:
+        """Close a hash handle. Return False if the handle does not refer to a hash."""
+        if self.get_hash_object(hnd) is None:
+            return False
+        return self.handles.close(hnd)

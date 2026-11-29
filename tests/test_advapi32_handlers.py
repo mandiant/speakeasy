@@ -1,6 +1,7 @@
 """advapi32, secur32, crypt32, bcrypt and ncrypt handlers give callers the results and out-params that Windows gives."""
 
 import hashlib
+import hmac
 import struct
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -462,6 +463,99 @@ def test_bcrypt_aes_block_padding_round_trip_matches_pycryptodome(dll_emu: Speak
         se.mem_write(piv, iv)
     assert call(se, "bcrypt", "BCryptDecrypt", [hkey, enc, 32, 0, piv, civ, dec, 32, pcb, padding])[0] == 0
     assert (_dword(se, pcb), se.mem_read(dec, 20)) == (20, plain)
+
+
+BCRYPT_ALG_HANDLE_HMAC_FLAG = 0x8
+BCRYPT_HASHES = ["MD5", "SHA1", "SHA256", "SHA384", "SHA512"]
+
+
+def _open_hash_provider(se: Speakeasy, alg: str, flags: int = 0) -> int:
+    ph = alloc(se, b"\x00" * 8)
+    assert call(se, "bcrypt", "BCryptOpenAlgorithmProvider", [ph, _wstr(se, alg), 0, flags])[0] == 0
+    return _ptr(se, ph)
+
+
+def _create_hash(se: Speakeasy, halg: int, secret: bytes = b"") -> int:
+    phhash = alloc(se, b"\xcc" * 8)
+    psecret = alloc(se, secret) if secret else 0
+    assert call(se, "bcrypt", "BCryptCreateHash", [halg, phhash, 0, 0, psecret, len(secret), 0])[0] == 0
+    hhash = _ptr(se, phhash)
+    assert hhash not in (0, int.from_bytes(b"\xcc" * se.emu.get_ptr_size(), "little"))
+    return hhash
+
+
+def _hash_data(se: Speakeasy, hhash: int, data: bytes) -> None:
+    assert call(se, "bcrypt", "BCryptHashData", [hhash, alloc(se, data), len(data), 0])[0] == 0
+
+
+def _finish_hash(se: Speakeasy, hhash: int, size: int) -> bytes:
+    out = alloc(se, b"\x00" * size)
+    assert call(se, "bcrypt", "BCryptFinishHash", [hhash, out, size, 0])[0] == 0
+    return se.mem_read(out, size)
+
+
+@pytest.mark.parametrize("alg", BCRYPT_HASHES)
+def test_bcrypt_hash_in_parts_matches_hashlib(dll_emu: Speakeasy, alg: str) -> None:
+    se = dll_emu
+    size = hashlib.new(alg).digest_size
+    hhash = _create_hash(se, _open_hash_provider(se, alg))
+    _hash_data(se, hhash, b"first part, ")
+    _hash_data(se, hhash, b"second part")
+    assert _finish_hash(se, hhash, size) == hashlib.new(alg, b"first part, second part").digest()
+    assert call(se, "bcrypt", "BCryptDestroyHash", [hhash])[0] == 0
+    assert call(se, "bcrypt", "BCryptDestroyHash", [hhash])[0] == ddk.STATUS_INVALID_HANDLE
+    assert call(se, "bcrypt", "BCryptHashData", [hhash, alloc(se, b"x"), 1, 0])[0] == ddk.STATUS_INVALID_HANDLE
+
+
+@pytest.mark.parametrize("alg", BCRYPT_HASHES)
+def test_bcrypt_hmac_uses_the_secret_of_bcrypt_create_hash(dll_emu: Speakeasy, alg: str) -> None:
+    se = dll_emu
+    secret, data = b"hmac secret", b"message"
+    size = hashlib.new(alg).digest_size
+    hhash = _create_hash(se, _open_hash_provider(se, alg, BCRYPT_ALG_HANDLE_HMAC_FLAG), secret)
+    _hash_data(se, hhash, data)
+    assert _finish_hash(se, hhash, size) == hmac.new(secret, data, alg).digest()
+
+
+def test_bcrypt_hash_starts_again_after_bcrypt_finish_hash(dll64_emu: Speakeasy) -> None:
+    se = dll64_emu
+    secret = b"key"
+    hhash = _create_hash(se, _open_hash_provider(se, "SHA256", BCRYPT_ALG_HANDLE_HMAC_FLAG), secret)
+    _hash_data(se, hhash, b"one")
+    assert _finish_hash(se, hhash, 32) == hmac.new(secret, b"one", "sha256").digest()
+    _hash_data(se, hhash, b"two")
+    assert _finish_hash(se, hhash, 32) == hmac.new(secret, b"two", "sha256").digest()
+
+
+def test_bcrypt_finish_hash_needs_an_output_of_the_digest_size(dll_emu: Speakeasy) -> None:
+    se = dll_emu
+    hhash = _create_hash(se, _open_hash_provider(se, "SHA1"))
+    out = alloc(se, b"\x00" * 32)
+    assert call(se, "bcrypt", "BCryptFinishHash", [hhash, out, 32, 0])[0] == ddk.STATUS_INVALID_PARAMETER
+    assert call(se, "bcrypt", "BCryptFinishHash", [hhash, 0, 20, 0])[0] == ddk.STATUS_INVALID_PARAMETER
+    assert _finish_hash(se, hhash, 20) == hashlib.sha1(b"").digest()
+
+
+@pytest.mark.parametrize("flags, secret", [(0, b""), (BCRYPT_ALG_HANDLE_HMAC_FLAG, b"one-shot key")])
+def test_bcrypt_hash_one_shot_matches_hashlib(dll_emu: Speakeasy, flags: int, secret: bytes) -> None:
+    se = dll_emu
+    halg = _open_hash_provider(se, "SHA256", flags)
+    data, out = b"one-shot input", alloc(se, b"\x00" * 32)
+    psecret = alloc(se, secret) if secret else 0
+    argv = [halg, psecret, len(secret), alloc(se, data), len(data), out, 32]
+    rv, displays = call(se, "bcrypt", "BCryptHash", argv)
+    expected = hmac.new(secret, data, "sha256").digest() if flags else hashlib.sha256(data).digest()
+    assert (rv, se.mem_read(out, 32)) == (0, expected)
+    assert displays["pbOutput"] == expected.hex()
+    assert call(se, "bcrypt", "BCryptHash", [*argv[:-1], 16])[0] == ddk.STATUS_INVALID_PARAMETER
+
+
+def test_bcrypt_create_hash_of_a_cipher_is_not_supported(dll_emu: Speakeasy) -> None:
+    se = dll_emu
+    halg = _open_hash_provider(se, "AES")
+    phhash = alloc(se, b"\x00" * 8)
+    assert call(se, "bcrypt", "BCryptCreateHash", [halg, phhash, 0, 0, 0, 0, 0])[0] == ddk.STATUS_NOT_SUPPORTED
+    assert _ptr(se, phhash) == 0
 
 
 def _acquire_context(se: Speakeasy, prov_type: int) -> int:
