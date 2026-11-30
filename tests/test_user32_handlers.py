@@ -795,3 +795,73 @@ def test_list_view_columns_keep_their_widths(request: pytest.FixtureRequest, fix
     assert rv == 80
     rv, _ = call(se, "user32", "SendMessageA", [hwnd, LVM_GETCOLUMNA, 1, col])
     assert rv == 0
+
+
+WM_PAINT = 0xF
+
+
+def run_subclassing_window(config: dict) -> tuple[list[tuple[int, int]], int, int]:
+    """
+    Create a window whose class procedure subclasses it during WM_NCCREATE, then call UpdateWindow.
+
+    The Delphi VCL InitWndProc subclasses each window this way. The class procedure calls
+    SetWindowLongA(hwnd, GWL_WNDPROC, subclass) and returns TRUE for WM_NCCREATE, and returns 0 for other
+    messages. The subclass procedure returns 0. Return the (procedure, message) pairs that the procedures got,
+    the class procedure, and the subclass procedure.
+    """
+    with Speakeasy(config=config) as se:
+        se.run_shellcode(se.load_shellcode(data=b"\xc3", arch="x86"))
+        code = se.mem_alloc(0x1000)
+        subclass = code + 0x80
+        set_window_long = se.emu.get_proc("user32", "SetWindowLongA")
+        class_procedure = (
+            b"\x8b\x44\x24\x08"  # mov eax, [esp+8]  ; message
+            b"\x3d\x81\x00\x00\x00"  # cmp eax, WM_NCCREATE
+            b"\x75\x1a"  # jne other
+            b"\x68"
+            + struct.pack("<I", subclass)  # push subclass
+            + b"\x6a\xfc"  # push GWL_WNDPROC
+            b"\xff\x74\x24\x0c"  # push dword [esp+0xc]  ; hwnd
+            b"\xb8"
+            + struct.pack("<I", set_window_long)  # mov eax, SetWindowLongA
+            + b"\xff\xd0"  # call eax
+            b"\xb8\x01\x00\x00\x00"  # mov eax, 1
+            b"\xc2\x10\x00"  # ret 16
+            b"\x31\xc0"  # other: xor eax, eax
+            b"\xc2\x10\x00"  # ret 16
+        )
+        se.mem_write(code, class_procedure)
+        se.mem_write(subclass, b"\x31\xc0\xc2\x10\x00")  # xor eax, eax; ret 16
+
+        messages: list[tuple[int, int]] = []
+
+        def record(emu: Any, address: int, size: int) -> None:
+            messages.append((address, struct.unpack("<I", se.mem_read(se.get_stack_ptr() + 8, 4))[0]))
+
+        se.add_code_hook(record, begin=code, end=code)
+        se.add_code_hook(record, begin=subclass, end=subclass)
+
+        name = code + 0x100
+        se.mem_write(name, b"TForm1\x00")
+        wc = u32defs.WNDCLASSEX(4)
+        wc.cbSize = wc.sizeof()
+        wc.lpfnWndProc = code
+        wc.lpszClassName = name
+        se.mem_write(code + 0x200, wc.get_bytes())
+        se.call(se.emu.get_proc("user32", "RegisterClassExA"), params=[code + 0x200])
+        se.call(se.emu.get_proc("user32", "CreateWindowExA"), params=[0, name, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        hwnd = se.get_report().runs[-1].return_value & 0xFFFFFFFF
+        assert hwnd
+        se.call(se.emu.get_proc("user32", "UpdateWindow"), params=[hwnd])
+        assert all(run.error is None for run in se.get_report().runs)
+    return messages, code, subclass
+
+
+def test_create_window_sends_wm_create_to_the_procedure_that_wm_nccreate_set(config: dict) -> None:
+    messages, class_procedure, subclass = run_subclassing_window(config)
+    assert messages[:2] == [(class_procedure, WM_NCCREATE), (subclass, WM_CREATE)]
+
+
+def test_update_window_sends_wm_paint_to_the_current_window_procedure(config: dict) -> None:
+    messages, _, subclass = run_subclassing_window(config)
+    assert messages[2:] == [(subclass, WM_PAINT)]

@@ -483,10 +483,9 @@ class User32(api.ApiHandler):
             emu.set_last_error(windefs.ERROR_INVALID_WINDOW_HANDLE)
             return False
 
-        wc = self.sessman.get_window_class(window.class_name)
-        if wc and wc.wclass.lpfnWndProc:
-            cb_args = (hWnd, u32defs.WM_PAINT, 0, 0)
-            self.setup_callback(wc.wclass.lpfnWndProc, cb_args)
+        wndproc = self.get_window_procedure(hWnd)
+        if wndproc:
+            self.setup_callback(wndproc, (hWnd, u32defs.WM_PAINT, 0, 0))
 
         return True
 
@@ -590,13 +589,31 @@ class User32(api.ApiHandler):
         return self.send_create_messages(emu, hnd, wc.wclass.lpfnWndProc, cs)
 
     def send_create_messages(self, emu, hnd, wndproc, cs):
-        """Send WM_NCCREATE and WM_CREATE as CreateWindowEx does; either can refuse the window."""
+        """
+        Send WM_NCCREATE and WM_CREATE as CreateWindowEx does; either can refuse the window.
+
+        WM_CREATE goes to the current procedure of the window, because the procedure can subclass the window with
+        SetWindowLong(GWL_WNDPROC) while it handles WM_NCCREATE, as the Delphi VCL InitWndProc does.
+        """
         lparam = guest_callbacks.alloca(emu, cs.get_bytes())
         if not (yield GuestCall(wndproc, (hnd, u32defs.WM_NCCREATE, 0, lparam))):
             return 0
+        wndproc = self.get_window_procedure(hnd) or wndproc
         if (yield GuestCall(wndproc, (hnd, u32defs.WM_CREATE, 0, lparam))) == (1 << emu.get_ptr_size() * 8) - 1:
             return 0
         return hnd
+
+    def get_window_procedure(self, hwnd: int) -> int:
+        """
+        Get the current window procedure of a window.
+
+        This is the procedure that SetWindowLong(GWL_WNDPROC) set, else the procedure of the window class, else 0.
+        """
+        if hwnd in self.wndprocs:
+            return self.wndprocs[hwnd]
+        window = self.sessman.get_window(hwnd)
+        wc = self.sessman.get_window_class(window.class_name) if window else None
+        return wc.wclass.lpfnWndProc if wc else 0
 
     @apihook("SetLayeredWindowAttributes", argc=4)
     def SetLayeredWindowAttributes(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -1125,11 +1142,7 @@ class User32(api.ApiHandler):
         if msg.message == u32defs.WM_TIMER and msg.lParam:
             self.setup_callback(msg.lParam, (msg.hwnd, msg.message, msg.wParam, msg.time))
             return 0
-        wndproc = self.wndprocs.get(msg.hwnd)
-        window = self.sessman.windows.get(msg.hwnd)
-        if not wndproc and window:
-            wc = self.sessman.get_window_class(window.class_name)
-            wndproc = wc.wclass.lpfnWndProc if wc else 0
+        wndproc = self.get_window_procedure(msg.hwnd)
         if wndproc:
             self.setup_callback(wndproc, (msg.hwnd, msg.message, msg.wParam, msg.lParam))
         return 0
@@ -1578,12 +1591,9 @@ class User32(api.ApiHandler):
         return self.window_longs.setdefault(hWnd, {})
 
     def get_window_long(self, hWnd, index, longs):
-        if index == GWL_WNDPROC and hWnd in self.wndprocs:
-            return self.wndprocs[hWnd]
+        if index == GWL_WNDPROC:
+            return self.get_window_procedure(hWnd)
         window = self.sessman.get_window(hWnd)
-        if index == GWL_WNDPROC and window:
-            wc = self.sessman.get_window_class(window.class_name)
-            return wc.wclass.lpfnWndProc if wc else 0
         if index == GWL_STYLE and window:
             return window.style
         return longs.get(index, 0)
