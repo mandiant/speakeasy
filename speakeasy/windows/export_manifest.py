@@ -164,3 +164,13 @@ def get_ordinal_names(module: str, arch: str) -> OrdinalNames | None:
     if module not in get_resource_names(ORDINAL_NAMES_ROOT, arch):
         return None
     return OrdinalNames.from_path(ORDINAL_NAMES_ROOT / arch / f"{module}.json")
+
+
+def get_ordinal_name(module: str, arch: str, ordinal: int) -> str | None:
+    """Return the name of an ordinal in the manifest or the ordinal names of a lower-case module name, if one exists."""
+    entries: tuple[ManifestExport, ...] | tuple[OrdinalName, ...] = ()
+    if (manifest := get_export_manifest(module, arch)) is not None:
+        entries = manifest.exports
+    elif (ordinal_names := get_ordinal_names(module, arch)) is not None:
+        entries = ordinal_names.names
+    return next((entry.name for entry in entries if entry.ordinal == ordinal), None)

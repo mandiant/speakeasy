@@ -65,6 +65,29 @@ def test_ordinal_of_a_module_without_known_ordinals_binds_to_no_named_export(con
     assert symbol == ("tapi32", "ordinal_1")
 
 
+def test_ordinal_import_from_a_dll_with_a_host_uses_the_ordinals_of_the_dll(config):
+    """wsock32 uses the ws2_32 handlers, but wsock32 #11 is inet_ntoa and ws2_32 #11 is inet_addr."""
+
+    def text(base, iat):
+        code = b"\x68" + struct.pack("<I", 0x0100007F)
+        code += b"\xff\x15" + struct.pack("<I", base + iat["wsock32.dll", 11])
+        return code + b"\xa3" + struct.pack("<I", base + 0x2000) + b"\xc3"
+
+    data, _ = build_pe(32, text=text, data=b"\0" * 4, imports={"wsock32.dll": [11]})
+    with Speakeasy(config=config) as se:
+        module = se.load_module(data=data)
+        se.run_module(module)
+        assert se.get_report().runs[0].error is None
+        result = int.from_bytes(se.mem_read(module.base + 0x2000, 4), "little")
+        assert se.read_mem_string(result, 1) == "127.0.0.1"
+
+
+def test_ordinal_import_from_a_dll_with_a_host_and_no_known_ordinals_binds_to_no_named_export(started):
+    """msvcr100 uses the msvcrt handlers, and speakeasy does not know the msvcr100 ordinals."""
+    address = started.emu.get_proc("msvcr100", "ordinal_11")
+    assert started.get_symbols()[address] == ("msvcrt", "msvcr100.ordinal_11")
+
+
 def test_generic_handler_names_are_not_exported(started):
     kernel32 = started.emu.get_mod_by_name("kernel32")
     assert kernel32.get_export_by_name("CreateFileA") is not None
