@@ -3849,15 +3849,52 @@ class Msvcrt(api.ApiHandler):
         ctx.args[0].display = hay[:-1]
         return str + offset * 2 if offset >= 0 else 0
 
-    @apihook("_ftol", argc=1, conv=e_arch.CALL_CONV_CDECL)
+    def pop_st0_as_int64(self, emu: "Win32Emulator") -> int:
+        """
+        Pop ST(0), truncate it toward zero, and return it in EDX:EAX.
+
+        NaN, infinity and values outside the int64 range give 0x8000000000000000, as FISTP does.
+        """
+        x = self.hex_to_double(emu.pop_fpu_double())
+        if math.isfinite(x) and -(2**63) <= x < 2**63:
+            return self.return_int64(emu, int(x))
+        return self.return_int64(emu, 1 << 63)
+
+    @apihook("_ftol", argc=0, conv=e_arch.CALL_CONV_CDECL)
     def _ftol(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
         """
-        long _ftol(
-            double number
-        );
+        __int64 _ftol();
+
+        The x86 compiler helper takes its operand in ST(0).
         """
-        (number,) = argv
-        return int(number)
+        return self.pop_st0_as_int64(emu)
+
+    @apihook("_ftol2", argc=0, conv=e_arch.CALL_CONV_CDECL)
+    def _ftol2(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        __int64 _ftol2();
+
+        The x86 compiler helper takes its operand in ST(0).
+        """
+        return self.pop_st0_as_int64(emu)
+
+    @apihook("_ftol2_sse", argc=0, conv=e_arch.CALL_CONV_CDECL)
+    def _ftol2_sse(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        __int64 _ftol2_sse();
+
+        The x86 compiler helper takes its operand in ST(0).
+        """
+        return self.pop_st0_as_int64(emu)
+
+    @apihook("_ftol2_sse_excpt", argc=0, conv=e_arch.CALL_CONV_CDECL)
+    def _ftol2_sse_excpt(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        __int64 _ftol2_sse_excpt();
+
+        The x86 compiler helper takes its operand in ST(0).
+        """
+        return self.pop_st0_as_int64(emu)
 
     @apihook("_adjust_fdiv", argc=0, conv=e_arch.CALL_CONV_CDECL)
     def _adjust_fdiv(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
