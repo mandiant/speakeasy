@@ -9,7 +9,7 @@ from tests.handler_harness import alloc, call
 
 def has_handler(se: Speakeasy, dll: str, name: str) -> bool:
     emu = se.emu
-    entry = emu.api_registry.entries[emu.get_proc(dll, name)]
+    entry = emu.api_registry.get_entry(emu.get_proc(dll, name))
     return isinstance(emu.resolve_api_implementation(entry.dll, entry.name), HandlerImplementation)
 
 

@@ -13,7 +13,7 @@ from speakeasy import Speakeasy
 from speakeasy.errors import InputError, NotSupportedError
 from speakeasy.windows.api_image import ApiExportSpec, ApiModuleLoader
 from speakeasy.windows.common import _PeParser
-from speakeasy.windows.loaders import PeLoader, relocate_image
+from speakeasy.windows.loaders import PeLoader, RuntimeModule, relocate_image
 from speakeasy.winenv.api.api import ApiHandler
 from speakeasy.winenv.api.sigdb import SignatureDatabase
 from tests.pe_builder import build_pe
@@ -145,7 +145,7 @@ def test_loader_safety_checks_apply_in_lenient_mode(mutate):
 
 
 @pytest.mark.parametrize("filename", ["dll_test_x86.dll.xz", "dll_test_x64.dll.xz"])
-def test_native_rebase_moves_imports_and_exports(filename, load_test_bin):
+def test_native_rebase_moves_imports_and_exports_of_the_module(filename, load_test_bin):
     raw = load_test_bin(filename)
     original = pefile.PE(data=raw)
     base = 0x60000000
@@ -157,7 +157,7 @@ def test_native_rebase_moves_imports_and_exports(filename, load_test_bin):
         for d in original.DIRECTORY_ENTRY_IMPORT
         for i, _ in enumerate(d.imports)
     ]
-    assert [(e.address - base, e.ordinal) for e in image.exports] == [
+    assert [(e.address - base, e.ordinal) for e in RuntimeModule(image).get_exports()] == [
         (e.address, e.ordinal) for e in original.DIRECTORY_ENTRY_EXPORT.symbols if e.address
     ]
 
@@ -210,7 +210,7 @@ def test_image_whose_preferred_base_is_in_use_loads_at_the_next_free_range(confi
         assert se.mem_read(module.base + start, end - start) != image.regions[0].data[start:end]
         export = module.get_export_by_name("emu_test_one")
         assert export is not None
-        assert export.address == expected.exports[0].address
+        assert export.address == module.base + expected.exports[0].address
     finally:
         se.shutdown()
 

@@ -133,7 +133,8 @@ class LoadedImage:
     A loader returns the image at its preferred base, ``image_base``. The addresses are RVAs:
     the bases of the regions, the IAT slots, the exports, the entry points, the TLS callbacks
     and the TLS and resource directories. ``relocate_image`` returns a copy at a base, with
-    absolute addresses. ``relocations`` is None if the image can load only at its preferred base.
+    absolute addresses, but the exports stay RVAs, so that the copies share one export list.
+    ``relocations`` is None if the image can load only at its preferred base.
     """
 
     arch: int
@@ -191,7 +192,7 @@ def _write_image_base(image: LoadedImage, data: bytearray, base: int) -> None:
 
 def relocate_image(image: LoadedImage, base: int) -> LoadedImage:
     """
-    Return a copy of the image at ``base``, with absolute addresses.
+    Return a copy of the image at ``base``, with absolute addresses. The exports stay RVAs.
 
     If ``base`` is not the preferred base, add the difference to the value at each base relocation
     and write ``base`` in the ImageBase field of the PE header, as the Windows loader does.
@@ -239,7 +240,6 @@ def relocate_image(image: LoadedImage, base: int) -> LoadedImage:
             for region, buffer in zip(image.regions, data)
         ],
         imports=[replace(entry, iat_address=base + entry.iat_address) for entry in image.imports],
-        exports=[ExportEntry(e.name, base + e.address, e.ordinal, e.kind, e.forwarder) for e in image.exports],
         entry_points=[base + rva for rva in image.entry_points],
         tls_callbacks=[base + rva for rva in image.tls_callbacks],
         tls_directory=None if image.tls_directory is None else base + image.tls_directory,
@@ -259,6 +259,7 @@ class RuntimeModule:
     def __init__(self, image: LoadedImage) -> None:
         self.load_states: dict[int, LoadState] = {}
         self._image: LoadedImage = image
+        self._exports: list[ExportEntry] | None = None
         self.base: int = image.image_base
         self.image_size: int = image.image_size
         self.ep: int = (image.entry_points[0] - image.image_base) if image.entry_points else 0
@@ -293,10 +294,16 @@ class RuntimeModule:
         return (self.base + self.ep) & ((1 << self.arch) - 1)
 
     def get_exports(self) -> list[ExportEntry]:
-        return self._image.exports
+        """Get the exports of the module, with absolute addresses."""
+        if self._exports is None:
+            base = self.base
+            self._exports = [
+                ExportEntry(e.name, base + e.address, e.ordinal, e.kind, e.forwarder) for e in self._image.exports
+            ]
+        return self._exports
 
     def get_export_by_name(self, name: str) -> ExportEntry | None:
-        for exp in self._image.exports:
+        for exp in self.get_exports():
             if exp.name == name:
                 return exp
         return None
