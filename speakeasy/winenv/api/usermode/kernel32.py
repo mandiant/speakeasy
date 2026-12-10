@@ -36,6 +36,7 @@ from speakeasy.winenv.defs.enums import (
 )
 from speakeasy.winenv.defs.lookup import decode, decode_flags
 from speakeasy.winenv.defs.nt import ddk
+from speakeasy.winenv.defs.nt.ntoskrnl import TLS_EXPANSION_SLOTS, TLS_MINIMUM_AVAILABLE
 from speakeasy.winenv.defs.windows import com as comdefs
 from speakeasy.winenv.defs.windows.kernel32 import LCID
 
@@ -61,9 +62,6 @@ FILE_MAP_EXECUTE = 0x0020
 FILE_MAP_ALL_ACCESS = 0xF001F
 
 IMAGE_FILE_LARGE_ADDRESS_AWARE = 0x0020
-
-# TLS_MINIMUM_AVAILABLE + TLS_EXPANSION_SLOTS
-TLS_SLOT_COUNT = 64 + 1024
 
 # Unicorn counts host nanoseconds in the time stamp counter, as a 1 GHz processor would
 TSC_FREQUENCY = 1_000_000_000
@@ -2827,14 +2825,8 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         """
         DWORD TlsAlloc();
         """
-        thread = emu.get_current_thread()
-        tls = thread.tls
-
         idx = self.tls_count
         self.tls_count += 1
-        tls.extend([0] * (self.tls_count - len(tls)))
-        thread.tls = tls
-
         return idx
 
     @apihook("TlsSetValue", argc=2)
@@ -2844,23 +2836,25 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             DWORD dwTlsIndex,
             LPVOID lpTlsValue
         );
+
+        Speakeasy does not model TEB.TlsExpansionSlots. It keeps the values of the expansion slots, indexes 64 to
+        1087, in the thread object.
         """
         dwTlsIndex, lpTlsValue = argv
-        rv = 0
-
         thread = emu.get_current_thread()
-        tls = thread.tls
 
-        if dwTlsIndex < TLS_SLOT_COUNT:
-            tls.extend([0] * (dwTlsIndex + 1 - len(tls)))
-            tls[dwTlsIndex] = lpTlsValue
-            thread.tls = tls
-            rv = 1
-            emu.set_last_error(windefs.ERROR_SUCCESS)
+        if dwTlsIndex < TLS_MINIMUM_AVAILABLE:
+            teb = thread.get_teb()
+            teb.object.TlsSlots[dwTlsIndex] = lpTlsValue
+            teb.write_back()
+        elif dwTlsIndex < TLS_MINIMUM_AVAILABLE + TLS_EXPANSION_SLOTS:
+            thread.tls_expansion_slots[dwTlsIndex] = lpTlsValue
         else:
             emu.set_last_error(windefs.ERROR_INVALID_PARAMETER)
+            return 0
 
-        return rv
+        emu.set_last_error(windefs.ERROR_SUCCESS)
+        return 1
 
     @apihook("TlsGetValue", argc=1)
     def TlsGetValue(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -2868,21 +2862,23 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         LPVOID TlsGetValue(
             DWORD dwTlsIndex
         );
+
+        Speakeasy does not model TEB.TlsExpansionSlots. It keeps the values of the expansion slots, indexes 64 to
+        1087, in the thread object.
         """
         (dwTlsIndex,) = argv
         dwTlsIndex &= 0xFFFFFFFF
-        rv = 0
-
         thread = emu.get_current_thread()
-        tls = thread.tls
 
-        if dwTlsIndex < TLS_SLOT_COUNT:
-            if dwTlsIndex < len(tls):
-                rv = tls[dwTlsIndex]
-            emu.set_last_error(windefs.ERROR_SUCCESS)
+        if dwTlsIndex < TLS_MINIMUM_AVAILABLE:
+            rv = thread.get_teb().object.TlsSlots[dwTlsIndex]
+        elif dwTlsIndex < TLS_MINIMUM_AVAILABLE + TLS_EXPANSION_SLOTS:
+            rv = thread.tls_expansion_slots.get(dwTlsIndex, 0)
         else:
             emu.set_last_error(windefs.ERROR_INVALID_PARAMETER)
+            return 0
 
+        emu.set_last_error(windefs.ERROR_SUCCESS)
         return rv
 
     @apihook("FlsAlloc", argc=1)

@@ -30,11 +30,13 @@ GDT_FLAGS.Ring0 = 0
 DEFAULT_LOAD_ADDR = 0x40000
 
 # The machine setup allocates memory from this base, so that the input image can use its preferred base.
-# On x86, the container image must fit between this base and TEB_ADDRESS.
+# On x86, the container image must fit between this base and TEB_ADDRESS_X86.
 MACHINE_BASE = 0x7D000000
 # The user mode addresses of the first TEB and the first PEB in 32-bit Windows.
-# x64 uses them too, because the GS base comes from a 32-bit GDT descriptor.
-TEB_ADDRESS = 0x7FFDE000
+# x64 uses them too, because the GS base comes from a 32-bit GDT descriptor. The x64 TEB is two pages, because
+# TEB.TlsSlots is at offset 0x1480, so it starts one page lower and ends at the PEB.
+TEB_ADDRESS_X86 = 0x7FFDE000
+TEB_ADDRESS_AMD64 = 0x7FFDD000
 PEB_ADDRESS = 0x7FFDF000
 
 EMU_RESERVED = 0xFEEDF000

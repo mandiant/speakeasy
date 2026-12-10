@@ -23,7 +23,7 @@ from speakeasy.winenv.defs.enums import (
 )
 from speakeasy.winenv.defs.windows import kernel32 as k32defs
 from speakeasy.winenv.defs.windows import windows as windefs
-from tests.guest_harness import get_api
+from tests.guest_harness import Deref, get_api, guest_call, read_pointer
 from tests.handler_harness import alloc, call, invalid_handle, load_emu, start_process
 
 START_TIME = datetime.datetime(2026, 10, 31, 15, 15)
@@ -1160,6 +1160,54 @@ def test_get_last_error_does_not_change_the_last_error(config: dict[str, Any], a
 
         assert se.get_report().runs[0].error is None
         assert struct.unpack("<3I", se.mem_read(out, 12)) == (0x1234, 0x1234, 0x1234)
+
+
+def get_tls_slot_through_teb_code(se: Speakeasy, out: int, peb_size: int) -> bytes:
+    """
+    Copy the PEB to out + 0x100, call TlsAlloc and TlsSetValue(index, 0x1234), and copy TEB.TlsSlots[index] to out + 8.
+
+    Then set TEB.TlsSlots[index] to 0x5678, and store the return value of TlsGetValue(index) at out + 16.
+    """
+    ptr = se.get_ptr_size()
+    code: bytes
+    if ptr == 4:
+        code = b"\x64\x8b\x35\x30\x00\x00\x00"  # mov esi, fs:[0x30]
+        code += b"\xbf" + struct.pack("<I", out + 0x100)  # mov edi, out + 0x100
+    else:
+        code = b"\x65\x48\x8b\x34\x25\x60\x00\x00\x00"  # mov rsi, gs:[0x60]
+        code += b"\x48\xbf" + struct.pack("<Q", out + 0x100)  # mov rdi, out + 0x100
+    code += b"\xb9" + struct.pack("<I", peb_size) + b"\xf3\xa4"  # mov ecx, peb_size; rep movsb
+    code += guest_call(ptr, get_api(se, "kernel32", "TlsAlloc"), store=out)
+    code += guest_call(ptr, get_api(se, "kernel32", "TlsSetValue"), Deref(out), 0x1234)
+    if ptr == 4:
+        code += b"\xa1" + struct.pack("<I", out)  # mov eax, [out]
+        code += b"\x64\x8b\x04\x85\x10\x0e\x00\x00"  # mov eax, fs:[0xe10 + eax * 4]
+        code += b"\xa3" + struct.pack("<I", out + 8)  # mov [out + 8], eax
+        code += b"\xa1" + struct.pack("<I", out)  # mov eax, [out]
+        code += b"\x64\xc7\x04\x85\x10\x0e\x00\x00" + struct.pack("<I", 0x5678)  # mov fs:[0xe10 + eax * 4], 0x5678
+    else:
+        code += b"\x48\xa1" + struct.pack("<Q", out)  # mov rax, [out]
+        code += b"\x65\x48\x8b\x04\xc5\x80\x14\x00\x00"  # mov rax, gs:[0x1480 + rax * 8]
+        code += b"\x48\xa3" + struct.pack("<Q", out + 8)  # mov [out + 8], rax
+        code += b"\x48\xa1" + struct.pack("<Q", out)  # mov rax, [out]
+        code += b"\x65\x48\xc7\x04\xc5\x80\x14\x00\x00" + struct.pack("<I", 0x5678)  # mov gs:[0x1480 + rax * 8], 0x5678
+    code += guest_call(ptr, get_api(se, "kernel32", "TlsGetValue"), Deref(out), store=out + 16)
+    return code + b"\xc3"
+
+
+@pytest.mark.parametrize("arch", ["x86", "x64"])
+def test_tls_slots_are_teb_tls_slots(config: dict[str, Any], arch: str) -> None:
+    with Speakeasy(config=config) as se:
+        code = se.load_shellcode(data=b"\xcc" * 0x1000, arch=arch)
+        out = se.mem_alloc(0x1000)
+        peb = se.emu.get_current_process().peb
+        se.mem_write(code, get_tls_slot_through_teb_code(se, out, peb.sizeof()))
+
+        se.run_shellcode(code)
+
+        assert se.get_report().runs[0].error is None
+        assert [read_pointer(se, out + offset) for offset in (8, 16)] == [0x1234, 0x5678]
+        assert se.mem_read(peb.address, peb.sizeof()) == se.mem_read(out + 0x100, peb.sizeof())
 
 
 def test_a_file_created_by_a_relative_path_is_found_again(strict_fs_emu: Speakeasy) -> None:

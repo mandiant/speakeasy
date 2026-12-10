@@ -348,7 +348,7 @@ class Thread(KernelObject):
         self.object.Data = b"\xff" * self.sizeof()
         self.tid: int = self.id
         self.teb: TEB | None = None
-        self.tls: list[int] = []
+        self.tls_expansion_slots: dict[int, int] = {}
         self.static_tls: dict[str, int] = {}
         self.message_queue: list[Any] = []
         self.debug_registers: dict[str, int] = dict.fromkeys(thread_context.DEBUG_REGISTERS, 0)

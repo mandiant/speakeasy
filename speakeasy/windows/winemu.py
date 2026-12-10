@@ -24,6 +24,7 @@ import unicorn as uc
 
 import speakeasy.windows.common as winemu
 import speakeasy.winenv.arch as _arch
+import speakeasy.winenv.defs.nt.ntoskrnl as ntos
 import speakeasy.winenv.defs.windows.windows as windefs
 from speakeasy import common
 from speakeasy.binemu import BinaryEmulator
@@ -1866,6 +1867,7 @@ class WindowsEmulator(BinaryEmulator):
         """
         GDT_SIZE = 0x1000
         SEG_SIZE = 0x1000
+        TEB_SIZE = ntos.TEB(self.get_ptr_size()).sizeof()
         ENTRY_SIZE = 0x8
         num_gdt_entries = 31
         fs_addr = 0
@@ -1919,10 +1921,10 @@ class WindowsEmulator(BinaryEmulator):
         selector = _create_selector(18, winemu.GDT_FLAGS.Ring0)
         self.reg_write(_arch.X86_REG_SS, selector)
 
-        teb_addr = None if self.is_kernel_mode else winemu.TEB_ADDRESS
         if arch == _arch.ARCH_X86:
             # The guest reads the TEB through FS, for example the PEB pointer at fs:[0x30]
-            fs_addr, fs_size = self.get_valid_ranges(SEG_SIZE, addr=teb_addr)
+            teb_addr = None if self.is_kernel_mode else winemu.TEB_ADDRESS_X86
+            fs_addr, fs_size = self.get_valid_ranges(TEB_SIZE, addr=teb_addr)
             self.mem_map(fs_size, base=fs_addr, tag="emu.segment.fs")
 
             access = winemu.GDT_ACCESS_BITS.Data | winemu.GDT_ACCESS_BITS.DataWritable | winemu.GDT_ACCESS_BITS.Ring3
@@ -1933,11 +1935,12 @@ class WindowsEmulator(BinaryEmulator):
 
         elif arch == _arch.ARCH_AMD64:
             # The guest reads the TEB through GS, for example the PEB pointer at gs:[0x60]
-            gs_addr, gs_size = self.get_valid_ranges(SEG_SIZE, addr=teb_addr)
+            teb_addr = None if self.is_kernel_mode else winemu.TEB_ADDRESS_AMD64
+            gs_addr, gs_size = self.get_valid_ranges(TEB_SIZE, addr=teb_addr)
             self.mem_map(gs_size, base=gs_addr, tag="emu.segment.gs")
 
             access = winemu.GDT_ACCESS_BITS.Data | winemu.GDT_ACCESS_BITS.DataWritable | winemu.GDT_ACCESS_BITS.Ring3
-            _make_entry(15, gs_addr, access, limit=SEG_SIZE)
+            _make_entry(15, gs_addr, access, limit=gs_size)
 
             selector = _create_selector(15, winemu.GDT_FLAGS.Ring3)
             self.reg_write(_arch.X86_REG_GS, selector)
