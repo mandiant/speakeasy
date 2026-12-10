@@ -13,9 +13,6 @@ class Shcore(api.ApiHandler):
 
     def __init__(self, emu):
         super().__init__(emu)
-        self.funcs = {}
-        self.data = {}
-        super().__get_hook_attrs__(self)
         self.task_pool_context = 0
 
     @apihook("SHTaskPoolGetUniqueContext", argc=0)

@@ -25,9 +25,6 @@ class Ole32(api.ApiHandler):
 
     def __init__(self, emu):
         super().__init__(emu)
-        self.funcs = {}
-        self.data = {}
-        super().__get_hook_attrs__(self)
         self.netman: NetworkManager = emu.get_network_manager()
         self.com_init: dict[int, tuple[int, int]] = {}
 

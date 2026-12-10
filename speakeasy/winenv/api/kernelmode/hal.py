@@ -23,12 +23,8 @@ class Hal(api.ApiHandler):
     def __init__(self, emu):
         super().__init__(emu)
 
-        self.funcs = {}
-        self.data = {}
         self.emu = emu
         self.perf_counter: int = 0x5FD27D571F
-
-        super().__get_hook_attrs__(self)
 
     @apihook("KeGetCurrentIrql", argc=0)
     def KeGetCurrentIrql(self, emu: "WinKernelEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):

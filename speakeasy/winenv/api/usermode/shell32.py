@@ -106,12 +106,8 @@ class Shell32(api.ApiHandler):
     def __init__(self, emu):
         super().__init__(emu)
 
-        self.funcs = {}
-        self.data = {}
         self.window_hooks: dict[int, tuple] = {}
         self.pidls: dict[int, str] = {}
-
-        super().__get_hook_attrs__(self)
 
     def expand_folder_path(self, emu, template):
         """

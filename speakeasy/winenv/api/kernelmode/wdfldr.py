@@ -64,9 +64,7 @@ class Wdfldr(api.ApiHandler):
     def __init__(self, emu):
         super().__init__(emu)
 
-        self.funcs = {}
         self.pnp_device: int | None = None
-        self.data = {}
         self.emu = emu
         self.wdf_drivers: dict[int, WdfDriver] = {}
         # WDF objects are not kernel objects, so their handles are in a table of the module
@@ -76,7 +74,6 @@ class Wdfldr(api.ApiHandler):
         self.func_table: wdf.WDFFUNCTIONS = self.types.WDFFUNCTIONS(emu.get_ptr_size())
         self.func_table_ptr: int | None = None
         self.component_globals: int | None = None
-        super().__get_hook_attrs__(self)
 
     def set_func_table(self, emu):
         for field, _ in self.func_table.__fields__:

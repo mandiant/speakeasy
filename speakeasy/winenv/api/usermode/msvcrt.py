@@ -557,8 +557,6 @@ class Msvcrt(api.ApiHandler):
         self.rand_int: int = RAND_BASE
         self.rand_seed: int = 1
 
-        self.funcs = {}
-        self.data = {}
         self.wintypes = windefs
 
         self.tick_counter: int = TICK_BASE
@@ -585,8 +583,6 @@ class Msvcrt(api.ApiHandler):
         self.ostream_buffer: int | None = None
         self.find_searches: dict[int, Iterator[tuple[str, bool]]] = {}
         self.global_locimp: int | None = None
-
-        super().__get_hook_attrs__(self)
 
     def hex_to_double(self, x):
         x = x.to_bytes(8, "little")

@@ -28,8 +28,6 @@ class Ndis(api.ApiHandler):
     def __init__(self, emu):
         super().__init__(emu)
 
-        self.funcs = {}
-        self.data = {}
         self.wrappers: dict[int, bool] = {}
         self.drivers: dict[int, bytes] = {}
         self.protocols: dict[int, bytes] = {}
@@ -37,7 +35,6 @@ class Ndis(api.ApiHandler):
         self.emu = emu
 
         self.ndis = ndis
-        super().__get_hook_attrs__(self)
 
     def convert_pool_tag(self, tag):
         ret = "0x00"

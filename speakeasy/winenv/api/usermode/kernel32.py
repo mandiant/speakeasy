@@ -182,9 +182,6 @@ class Kernel32(ExceptionApis, api.ApiHandler):
     def __init__(self, emu):
         super().__init__(emu)
 
-        self.funcs = {}
-        self.data = {}
-
         self.heaps: list[int] = []
         self.curr_local_atom: int = 0xC000
         self.local_atom_table: dict[int, tuple[str, int]] = {}
@@ -199,8 +196,6 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         self.startup_info: dict[tuple[objman.Process, int], list[int]] = {}
 
         self.k32types = k32defs
-
-        super().__get_hook_attrs__(self)
 
     def get_tick_count(self):
         """

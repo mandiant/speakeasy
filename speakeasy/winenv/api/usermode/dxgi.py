@@ -20,7 +20,6 @@ class Dxgi(api.ApiHandler):
 
     def __init__(self, emu):
         super().__init__(emu)
-        super().__get_hook_attrs__(self)
 
     def clear_pointer(self, address):
         if address:

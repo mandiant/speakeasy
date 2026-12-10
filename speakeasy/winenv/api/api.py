@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import logging
 import re
 import struct
@@ -177,6 +178,30 @@ class HandlerArgs:
         return list(self._args)
 
 
+@functools.cache
+def get_hook_tables(
+    cls: type,
+) -> tuple[dict[str | int, tuple[str, Callable[..., Any], int, int, int | None]], dict[str, Callable[..., Any]]]:
+    """Get the function and data hooks of a handler class, by export name and by ordinal."""
+    funcs: dict[str | int, tuple[str, Callable[..., Any], int, int, int | None]] = {}
+    data: dict[str, Callable[..., Any]] = {}
+    for attr in dir(cls):
+        val = getattr(cls, attr, None)
+        if val is None:
+            continue
+        func_attrs = getattr(val, "__apihook__", None)
+        data_attrs = getattr(val, "__datahook__", None)
+        if func_attrs:
+            name, func, argc, conv, ordinal = func_attrs
+            funcs[name] = (name, func, argc, conv, ordinal)
+            if ordinal:
+                funcs[ordinal] = (name, func, argc, conv, ordinal)
+        elif data_attrs:
+            name, func = data_attrs
+            data[name] = func
+    return funcs, data
+
+
 @dataclass
 class ApiContext:
     """Call context that the emulator passes to an API handler."""
@@ -231,40 +256,10 @@ class ApiHandler:
         else:
             raise ApiEmuError("Invalid architecture")
 
-        for name in dir(self):
-            val = getattr(self, name, None)
-            if val is None:
-                continue
-
-            func_attrs = getattr(val, "__apihook__", None)
-            data_attrs = getattr(val, "__datahook__", None)
-            if func_attrs:
-                name, func, argc, conv, ordinal = func_attrs
-                self.funcs[name] = (name, func, argc, conv, ordinal)
-                if ordinal:
-                    self.funcs[ordinal] = (name, func, argc, conv, ordinal)
-
-            elif data_attrs:
-                name, func = data_attrs
-                self.data[name] = func
-
-    def __get_hook_attrs__(self, obj):
-        for name in dir(obj):
-            val = getattr(obj, name, None)
-            if val is None:
-                continue
-
-            func_attrs = getattr(val, "__apihook__", None)
-            data_attrs = getattr(val, "__datahook__", None)
-            if func_attrs:
-                name, func, argc, conv, ordinal = func_attrs
-                obj.funcs[name] = (name, func, argc, conv, ordinal)
-                if ordinal:
-                    obj.funcs[ordinal] = (name, func, argc, conv, ordinal)
-
-            elif data_attrs:
-                name, func = data_attrs
-                obj.data[name] = func
+        handler_class: type = type(self)
+        funcs, data = get_hook_tables(handler_class)
+        self.funcs.update(funcs)
+        self.data.update(data)
 
     def get_data_handler(self, exp_name):
         return self.data.get(exp_name)
