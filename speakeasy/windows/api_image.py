@@ -21,6 +21,7 @@ API_SLOT_SIZE = 32
 API_ENTRY_OFFSET = 16
 API_DATA_SIZE = 0x100
 API_DYNAMIC_SIZE = 0x10000
+SYNTHETIC_ORDINAL_BASE = 0xC000
 
 
 @dataclass(frozen=True)
@@ -72,8 +73,10 @@ def build_api_image(
 
     ``base`` is the preferred base. The image has no absolute addresses, so it can load at any base.
     Exports with the same explicit ordinal share one EAT entry. An export without an
-    ordinal gets the lowest free ordinal, in the byte order of the names. The EAT can
-    have gaps between the ordinals.
+    ordinal gets the lowest free ordinal from ``SYNTHETIC_ORDINAL_BASE``, in the byte
+    order of the names. Windows modules rarely use ordinals this high, so an import by
+    ordinal does not bind to an export that has no real ordinal. The EAT can have gaps
+    between the ordinals.
 
     Raises:
         ValueError: if a name is not ASCII, the exports do not fit the WORD indices of the
@@ -85,7 +88,7 @@ def build_api_image(
     names = {spec.name for spec in specs if spec.name is not None}
     used = {spec.ordinal for spec in specs if spec.ordinal is not None}
     assigned: list[tuple[ApiExportSpec, int]] = []
-    candidate = 1
+    candidate = SYNTHETIC_ORDINAL_BASE
     for spec in specs:
         ordinal = spec.ordinal
         if ordinal is None:
@@ -96,7 +99,7 @@ def build_api_image(
         assigned.append((spec, ordinal))
     ordinal_base = min(used, default=1)
     span = max(used, default=0) - ordinal_base + 1 if used else 0
-    if span > 0x10000 or len(names) > 0x10000:
+    if max(used, default=0) > 0xFFFF or len(names) > 0x10000:
         raise ValueError("Export table exceeds WORD ordinal index capacity")
     targets: dict[int, ApiExportSpec] = {}
     for spec, ordinal in assigned:

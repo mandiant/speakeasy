@@ -16,6 +16,8 @@ from speakeasy.windows.export_manifest import (
     get_ordinal_names,
 )
 from speakeasy.winenv.api.winapi import autoload_api_handlers
+from tests.handler_harness import call
+from tests.pe_builder import build_pe
 
 MANIFEST_PATHS = sorted(MANIFEST_ROOT.glob("*/*.json"))
 ORDINAL_NAMES_PATHS = sorted(ORDINAL_NAMES_ROOT.glob("*/*.json"))
@@ -43,6 +45,24 @@ def test_ordinal_import_resolves_to_the_physical_export(started, module, ordinal
     address = started.emu.get_proc(module, f"ordinal_{ordinal}")
     assert address == started.emu.get_proc(module, name)
     assert started.get_symbols()[address] == (module, name)
+
+
+def test_ordinal_of_a_module_without_known_ordinals_binds_to_no_named_export(config):
+    """tapi32 has no manifest and no ordinal names, so speakeasy does not know which export has ordinal 1."""
+    data, _ = build_pe(
+        32,
+        text=lambda base, iat: b"\xff\x15" + struct.pack("<I", base + iat["tapi32.dll", 1]) + b"\xc3",
+        imports={"tapi32.dll": [1]},
+    )
+    with Speakeasy(config=config) as se:
+        se.run_module(se.load_module(data=data))
+        error = se.get_report().runs[0].error
+        tapi32 = se.emu.get_mod_by_name("tapi32")
+        assert tapi32.get_exports()
+        symbol = se.get_symbols()[call(se, "kernel32", "GetProcAddress", [tapi32.base, 1])[0]]
+    assert error.type == "unsupported_api"
+    assert error.api_name == "tapi32.ordinal_1"
+    assert symbol == ("tapi32", "ordinal_1")
 
 
 def test_generic_handler_names_are_not_exported(started):
