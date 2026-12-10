@@ -4,7 +4,6 @@ import hashlib
 import logging
 import ntpath
 import os
-import re
 import subprocess
 import time
 from typing import Any
@@ -38,11 +37,6 @@ from speakeasy.winenv.api.usermode.shell32 import split_command_line
 from speakeasy.winenv.codepage import encode_ansi
 
 logger = logging.getLogger(__name__)
-
-# An MSVC-decorated non-static member function: after the qualified name, an
-# access code, the this-pointer qualifiers and the calling convention E
-# (__thiscall).
-THISCALL_MEMBER = re.compile(r"^\?.*@@[ABEFIJMNQRUV][FI]*[ABCD]E")
 
 
 class Win32Emulator(WindowsEmulator):
@@ -129,7 +123,7 @@ class Win32Emulator(WindowsEmulator):
             return False
         if exp.name.startswith("ServiceMain"):
             return True
-        return module.arch == _arch.ARCH_X86 and bool(THISCALL_MEMBER.match(exp.name))
+        return module.arch == _arch.ARCH_X86 and bool(winemu.THISCALL_MEMBER.match(exp.name))
 
     def get_service_main_char_width(self, module, export_name):
         if export_name.endswith("A"):
@@ -272,7 +266,7 @@ class Win32Emulator(WindowsEmulator):
                     else:
                         # Each export gets the same placeholder arguments.
                         run.args = args
-                    if module.arch == _arch.ARCH_X86 and exp.name and THISCALL_MEMBER.match(exp.name):
+                    if module.arch == _arch.ARCH_X86 and exp.name and winemu.THISCALL_MEMBER.match(exp.name):
                         if this is None:
                             this = self.mem_map(8, tag="emu.export_this", base=0x41420000)
                         run.registers = {_arch.X86_REG_ECX: this}

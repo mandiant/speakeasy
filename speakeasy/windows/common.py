@@ -3,6 +3,7 @@
 import datetime
 import hashlib
 import os
+import re
 from enum import IntFlag
 
 import pefile
@@ -108,6 +109,12 @@ def get_filetime(when: datetime.datetime) -> int:
 def get_datetime_from_filetime(filetime: int) -> datetime.datetime:
     """Return a FILETIME value as a time in UTC."""
     return FILETIME_EPOCH + datetime.timedelta(microseconds=filetime // 10)
+
+
+# An MSVC-decorated non-static member function: after the qualified name, an
+# access code, the this-pointer qualifiers and the calling convention E
+# (__thiscall).
+THISCALL_MEMBER = re.compile(r"^\?.*@@[ABEFIJMNQRUV][FI]*[ABCD]E")
 
 
 # DLL and API set name prefixes, and the modules that have handlers for their functions.

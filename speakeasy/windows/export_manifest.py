@@ -159,6 +159,13 @@ def get_export_manifest(module: str, arch: str) -> ExportManifest | None:
 
 
 @cache
+def get_export_names(module: str, arch: str) -> frozenset[str]:
+    """Return the exported names in the manifest for a lower-case module name, or no names if no manifest exists."""
+    manifest = get_export_manifest(module, arch)
+    return frozenset(export.name for export in manifest.exports if export.name) if manifest else frozenset()
+
+
+@cache
 def get_ordinal_names(module: str, arch: str) -> OrdinalNames | None:
     """Return the ordinal names for a lower-case module name on ``x86`` or ``x64``, if they exist."""
     if module not in get_resource_names(ORDINAL_NAMES_ROOT, arch):
