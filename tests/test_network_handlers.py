@@ -528,6 +528,7 @@ def test_win_http_get_proxy_for_url_reports_no_proxy(
 def test_http_query_info_status_code(
     dll_emu: Speakeasy, name: str, level: int, size: int, rv: int, out: bytes, length: int
 ) -> None:
+    start_process(dll_emu)
     req = _wininet_request(dll_emu, b"GET", b"/a")
     buf = alloc(dll_emu, b"\xcc" * 16)
     buf_len = alloc(dll_emu, struct.pack("<I", size))

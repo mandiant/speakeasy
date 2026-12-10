@@ -64,6 +64,7 @@ def test_map_view_of_unknown_mapping_fails(dll_emu: Speakeasy) -> None:
 
 
 def test_map_view_of_pagefile_section_maps_the_whole_section(dll_emu: Speakeasy) -> None:
+    start_process(dll_emu)
     hmap, _ = call(
         dll_emu, "kernel32", "CreateFileMappingA", [invalid_handle(dll_emu), 0, PAGE_READWRITE, 0, 0x10000, 0]
     )
@@ -189,6 +190,7 @@ def test_virtual_alloc_ex_into_a_configured_process_reports_its_command_line(exp
 
 
 def test_map_view_of_file_starts_at_the_offset(file_emu: Speakeasy) -> None:
+    start_process(file_emu)
     name = alloc(file_emu, b"c:\\data.bin\x00")
     hfile, _ = call(file_emu, "kernel32", "CreateFileA", [name, GENERIC_READ, 0, 0, OPEN_EXISTING, 0, 0])
     hmap, _ = call(file_emu, "kernel32", "CreateFileMappingA", [hfile, 0, 0x02, 0, 0, 0])
@@ -197,6 +199,7 @@ def test_map_view_of_file_starts_at_the_offset(file_emu: Speakeasy) -> None:
 
 
 def test_map_view_of_file_ignores_the_file_pointer(file_emu: Speakeasy) -> None:
+    start_process(file_emu)
     name = alloc(file_emu, b"c:\\data.bin\x00")
     hfile, _ = call(file_emu, "kernel32", "CreateFileA", [name, GENERIC_READ, 0, 0, OPEN_EXISTING, 0, 0])
     buf = alloc(file_emu, b"\xcc" * 4)
@@ -224,6 +227,7 @@ def test_shrinking_realloc_copies_only_the_new_size(
     realloc_api: str,
     realloc_argv: Callable[[int, int], list[int]],
 ) -> None:
+    start_process(dll_emu)
     heap, _ = call(dll_emu, "kernel32", "GetProcessHeap", [])
     old, _ = call(dll_emu, "kernel32", alloc_api, alloc_argv(heap))
     dll_emu.mem_write(old, bytes(range(256)) * 0x30)
@@ -236,6 +240,7 @@ def test_shrinking_realloc_copies_only_the_new_size(
 
 
 def test_heap_allocations_larger_than_the_x86_address_space_return_null(dll_emu: Speakeasy) -> None:
+    start_process(dll_emu)
     heap, _ = call(dll_emu, "kernel32", "GetProcessHeap", [])
     block, _ = call(dll_emu, "kernel32", "HeapAlloc", [heap, 0, 0x10])
     assert call(dll_emu, "kernel32", "HeapAlloc", [heap, 0, 0x90000000])[0] == 0
@@ -257,6 +262,7 @@ def test_heap_allocations_larger_than_the_x86_address_space_return_null(dll_emu:
     ],
 )
 def test_system_directory_returns_length_without_nul(dll_emu: Speakeasy, api: str, path: str, cw: int) -> None:
+    start_process(dll_emu)
     encoding = "utf-16le" if cw == 2 else "latin-1"
     rv, _ = call(dll_emu, "kernel32", api, [0, 0])
     assert rv == len(path) + 1
@@ -762,6 +768,7 @@ def switch_to_new_thread(se: Speakeasy) -> None:
     emu.om.objects.update({t.address: t})
     emu.curr_process.threads.append(t)
     emu.curr_thread = t
+    emu.init_teb(t, emu.curr_process.peb)
 
 
 def test_tls_index_is_valid_in_every_thread(dll_emu: Speakeasy) -> None:
@@ -1278,6 +1285,7 @@ def test_fls_get_value2_reads_the_slot_without_setting_the_last_error(dll_emu: S
 def test_fls_index_is_valid_in_every_thread(dll_emu: Speakeasy) -> None:
     start_process(dll_emu)
     emu = dll_emu.emu
+    assert emu.curr_process is not None
     first = emu.get_current_thread()
     indexes = [call(dll_emu, "kernel32", "FlsAlloc", [0])[0] for _ in range(2)]
     assert indexes[0] != indexes[1]
@@ -1285,6 +1293,7 @@ def test_fls_index_is_valid_in_every_thread(dll_emu: Speakeasy) -> None:
 
     second = objman.Thread(emu, stack_base=emu.stack_base, stack_commit=0x1000)
     emu.set_current_thread(second)
+    emu.init_teb(second, emu.curr_process.peb)
     assert call(dll_emu, "kernel32", "FlsGetValue", [indexes[1]])[0] == 0
     assert call(dll_emu, "kernel32", "FlsSetValue", [indexes[1], 0x2222])[0]
     assert call(dll_emu, "kernel32", "FlsGetValue", [indexes[1]])[0] == 0x2222
@@ -1292,6 +1301,7 @@ def test_fls_index_is_valid_in_every_thread(dll_emu: Speakeasy) -> None:
     assert not call(dll_emu, "kernel32", "FlsSetValue", [indexes[1] + 100, 0x3333])[0]
 
     emu.set_current_thread(first)
+    emu.init_teb(first, emu.curr_process.peb)
     assert call(dll_emu, "kernel32", "FlsGetValue", [indexes[1]])[0] == 0x1111
 
 
@@ -1325,6 +1335,7 @@ def test_module32_first_fills_the_module_entry(
 
 
 def test_map_view_of_image_section_keeps_the_input_metadata(pe_file_emu: Speakeasy) -> None:
+    start_process(pe_file_emu)
     emu = pe_file_emu.emu
     before = dict(emu.profiler.meta)
     assert before["arch"] == "x86"

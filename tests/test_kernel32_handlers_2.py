@@ -23,6 +23,7 @@ from speakeasy.winenv.defs.enums import (
 )
 from speakeasy.winenv.defs.windows import kernel32 as k32defs
 from speakeasy.winenv.defs.windows import windows as windefs
+from tests.guest_harness import get_api
 from tests.handler_harness import alloc, call, invalid_handle, load_emu, start_process
 
 START_TIME = datetime.datetime(2026, 10, 31, 15, 15)
@@ -1079,6 +1080,48 @@ def test_rtl_set_last_win32_error_sets_the_last_error(dll_emu: Speakeasy) -> Non
     assert call(dll_emu, "kernel32", "GetLastError", [])[0] == windefs.ERROR_ACCESS_DENIED
 
 
+def get_last_error_through_teb_code(arch: str, set_last_error: int, get_last_error: int, out: int) -> bytes:
+    """Call SetLastError(0x1234), copy TEB.LastErrorValue to out, set it to 0x5678 and call GetLastError."""
+    if arch == "x86":
+        code = b"\x68" + struct.pack("<I", 0x1234)  # push 0x1234
+        code += b"\xb8" + struct.pack("<I", set_last_error) + b"\xff\xd0"  # call SetLastError
+        code += b"\x64\xa1\x18\x00\x00\x00"  # mov eax, fs:[0x18]
+        code += b"\x8b\x40\x34"  # mov eax, [eax + 0x34]
+        code += b"\xb9" + struct.pack("<I", out) + b"\x89\x01"  # mov [out], eax
+        code += b"\x64\xc7\x05\x34\x00\x00\x00" + struct.pack("<I", 0x5678)  # mov dword fs:[0x34], 0x5678
+        code += b"\xb8" + struct.pack("<I", get_last_error) + b"\xff\xd0"  # call GetLastError
+        return code + b"\xc3"
+    code = b"\x48\x83\xec\x28"  # sub rsp, 0x28
+    code += b"\xb9" + struct.pack("<I", 0x1234)  # mov ecx, 0x1234
+    code += b"\x48\xb8" + struct.pack("<Q", set_last_error) + b"\xff\xd0"  # call SetLastError
+    code += b"\x65\x48\x8b\x04\x25\x30\x00\x00\x00"  # mov rax, gs:[0x30]
+    code += b"\x8b\x40\x68"  # mov eax, [rax + 0x68]
+    code += b"\x48\xb9" + struct.pack("<Q", out) + b"\x89\x01"  # mov [out], eax
+    code += b"\x65\xc7\x04\x25\x68\x00\x00\x00" + struct.pack("<I", 0x5678)  # mov dword gs:[0x68], 0x5678
+    code += b"\x48\xb8" + struct.pack("<Q", get_last_error) + b"\xff\xd0"  # call GetLastError
+    return code + b"\x48\x83\xc4\x28\xc3"  # add rsp, 0x28; ret
+
+
+@pytest.mark.parametrize("arch", ["x86", "x64"])
+def test_the_last_error_is_teb_last_error_value(config: dict[str, Any], arch: str) -> None:
+    with Speakeasy(config=config) as se:
+        code = se.load_shellcode(data=b"\xcc" * 0x1000, arch=arch)
+        out = se.mem_alloc(0x1000)
+        se.mem_write(
+            code,
+            get_last_error_through_teb_code(
+                arch, get_api(se, "kernel32", "SetLastError"), get_api(se, "kernel32", "GetLastError"), out
+            ),
+        )
+
+        se.run_shellcode(code)
+
+        run = se.get_report().runs[0]
+        assert run.error is None
+        assert int.from_bytes(se.mem_read(out, 4), "little") == 0x1234
+        assert run.return_value == 0x5678
+
+
 def test_a_file_created_by_a_relative_path_is_found_again(strict_fs_emu: Speakeasy) -> None:
     se = strict_fs_emu
     name = alloc(se, b"out.txt\x00")
@@ -1635,6 +1678,7 @@ def test_find_volume_skips_a_drive_without_a_volume_guid_path(
         {"root_path": "E:\\", "drive_type": "DRIVE_FIXED", "volume_guid_path": "\\\\?\\Volume{3}\\"},
     ]
     for se in load_emu(config, load_test_bin("dll_test_x86.dll.xz")):
+        start_process(se)
         buf = alloc(se, b"\x00" * 64)
         hnd, _ = call(se, "kernel32", "FindFirstVolumeA", [buf, 64])
         assert se.mem_read(buf, 15) == b"\\\\?\\Volume{1}\\\x00"

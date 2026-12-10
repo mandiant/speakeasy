@@ -258,4 +258,5 @@ def test_a_user_mode_handler_fails_a_bad_handle(
 def test_a_kernel_mode_handler_fails_a_bad_handle(
     driver_emu: Speakeasy, module: str, api: str, args: list[Arg]
 ) -> None:
-    assert call_with_bad_handle(driver_emu, module, api, args)[0] == ddk.STATUS_INVALID_HANDLE
+    argv = [a(driver_emu) if callable(a) else a for a in args]
+    assert call(driver_emu, module, api, argv)[0] == ddk.STATUS_INVALID_HANDLE

@@ -125,4 +125,5 @@ def start_process(se: Speakeasy) -> None:
     assert emu.curr_process is not None
     emu.curr_process.threads.append(t)
     emu.curr_thread = t
+    emu.init_teb(t, emu.alloc_peb(emu.curr_process))
     emu.curr_mod = module

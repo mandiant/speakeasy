@@ -520,6 +520,7 @@ class WindowsEmulator(BinaryEmulator):
 
         self.fs_addr: int = 0
         self.gs_addr: int = 0
+        self.teb_thread: objman.Thread | None = None
 
         self.return_hook: int = winemu.EMU_RETURN_ADDR
         self.exit_hook: int = winemu.EXIT_RETURN_ADDR
@@ -1789,15 +1790,26 @@ class WindowsEmulator(BinaryEmulator):
         """Get the current thread."""
         return self.curr_thread
 
-    def set_last_error(self, code):
-        """Set the last error code for the current thread."""
-        if self.curr_thread:
-            self.curr_thread.last_error = code
+    def set_last_error(self, code: int) -> None:
+        """
+        Write code to TEB.LastErrorValue of the current thread.
 
-    def get_last_error(self):
-        """Get the last error code for the current thread."""
-        if self.curr_thread:
-            return self.curr_thread.last_error
+        Raises:
+            ValueError: if the current thread has no TEB.
+        """
+        teb = self.get_current_thread().get_teb()
+        teb.object.LastErrorValue = code
+        teb.write_back()
+
+    def get_last_error(self) -> int:
+        """
+        Read TEB.LastErrorValue of the current thread.
+
+        Raises:
+            ValueError: if the current thread has no TEB.
+        """
+        code: int = self.get_current_thread().get_teb().object.LastErrorValue
+        return code
 
     def heap_alloc(self, size, heap="None"):
         """Map a block for a heap, and record it in the heap allocations. Return 0 if there is no free memory."""
@@ -1945,11 +1957,20 @@ class WindowsEmulator(BinaryEmulator):
         return p.peb
 
     def init_teb(self, thread, peb):
-        """Initialize the TEB of thread at the base of the FS or GS segment."""
+        """
+        Initialize the TEB of thread at the base of the FS or GS segment.
+
+        All threads use the same TEB memory. Before the emulator writes the TEB of thread, it reads the memory back
+        into the TEB of the thread that used it before. Thus each thread keeps the values that the guest wrote, such
+        as the last error.
+        """
+        if self.teb_thread is not None:
+            self.teb_thread.get_teb()
         if self.get_arch() == _arch.ARCH_X86:
             thread.init_teb(self.fs_addr, peb.address)
         elif self.get_arch() == _arch.ARCH_AMD64:
             thread.init_teb(self.gs_addr, peb.address)
+        self.teb_thread = thread
 
     def init_tls(self, thread):
         """
@@ -3393,10 +3414,8 @@ class WindowsEmulator(BinaryEmulator):
         )
 
         self._zero_fill_out_params(sig, values, ptr_size)
-        if sig.set_last_error:
-            set_last_error = getattr(self, "set_last_error", None)
-            if set_last_error:
-                set_last_error(0)
+        if sig.set_last_error and not self.is_kernel_mode:
+            self.set_last_error(0)
 
         ret = self.get_ret_address()
         self.log_api(call_pc, imp_api, rv, args, return_address=ret)
