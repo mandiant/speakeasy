@@ -25,7 +25,8 @@ class StartTimer:
 
     The thread calls it again every ``STOP_REPEAT`` seconds until the start disarms the timer.
     The thread exits when the timer is not armed for ``IDLE_EXIT`` seconds, and the next arm
-    starts it again.
+    starts it again. ``close`` ends the thread at once, because the thread keeps the owner of
+    the stop function alive.
     """
 
     def __init__(self, stop):
@@ -47,9 +48,20 @@ class StartTimer:
         with self._cond:
             self._deadline = None
 
-    def _run(self):
+    def close(self):
+        """Disarm the timer and wait for its thread to exit."""
         with self._cond:
-            while True:
+            self._deadline = None
+            thread = self._thread
+            self._thread = None
+            self._cond.notify()
+        if thread is not None:
+            thread.join()
+
+    def _run(self):
+        thread = threading.current_thread()
+        with self._cond:
+            while self._thread is thread:
                 if self._deadline is None:
                     if not self._cond.wait(IDLE_EXIT) and self._deadline is None:
                         self._thread = None

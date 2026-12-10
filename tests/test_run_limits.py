@@ -1,7 +1,9 @@
 """The limits.instructions limit applies to each queued run; the exit event stops all runs."""
 
+import gc
 import threading
 import time
+import weakref
 
 import pytest
 import unicorn as uc
@@ -233,3 +235,13 @@ def test_limit_error_types_name_their_limits_key():
     assert set(error_types) == set(LimitsConfig.model_fields)
     assert {t.value for t in ErrorType if t.value.endswith("_limit")} == set(error_types.values())
     assert {kind.value for kind in LimitKind} <= set(error_types.values())
+
+
+def test_shutdown_releases_the_emulator_of_a_run_with_a_timeout(config):
+    se = Speakeasy(config=config)
+    se.run_shellcode(se.load_shellcode(data=b"\xc3", arch="x86"))
+    emu = weakref.ref(se.emu)
+    se.shutdown()
+    del se
+    gc.collect()
+    assert emu() is None
