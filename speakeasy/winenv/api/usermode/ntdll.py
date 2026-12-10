@@ -578,6 +578,23 @@ class Ntdll(ExceptionApis, api.ApiHandler):
             # Windows sets the top four bits of the build number (0xF) for a free build.
             self.write_dword(NtBuildNumber, 0xF0000000 | (ver.build or 0))
 
+    @apihook("RtlGetNativeSystemInformation", argc=4)
+    def RtlGetNativeSystemInformation(
+        self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT
+    ):
+        """
+        NTSTATUS RtlGetNativeSystemInformation(
+            SYSTEM_INFORMATION_CLASS SystemInformationClass,
+            PVOID NativeSystemInformation,
+            ULONG InformationLength,
+            PULONG ReturnLength
+        );
+
+        In a WOW64 process, Windows gives the data of the 64-bit system. Speakeasy never runs
+        a WOW64 process, so this handler gives the same data as NtQuerySystemInformation.
+        """
+        return emu.api.load_api_handler("ntoskrnl").ZwQuerySystemInformation(emu, argv, ctx)
+
     @apihook("RtlFormatCurrentUserKeyPath", argc=1)
     def RtlFormatCurrentUserKeyPath(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
         """

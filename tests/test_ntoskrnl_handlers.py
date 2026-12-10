@@ -478,6 +478,14 @@ def test_query_system_basic_information_rejects_a_larger_buffer(dll64_emu: Speak
     assert data == b"\xcc" * 0x48
 
 
+def test_rtl_get_native_system_information_reports_no_kernel_debugger(dll64_emu: Speakeasy) -> None:
+    buf = alloc(dll64_emu, b"\xcc" * 2)
+    argv = [ddk.SYSTEM_INFORMATION_CLASS.SystemKernelDebuggerInformation, buf, 2, 0]
+    rv, _ = call(dll64_emu, "ntdll", "RtlGetNativeSystemInformation", argv)
+    assert rv == ddk.STATUS_SUCCESS
+    assert dll64_emu.mem_read(buf, 2) == b"\x00\x01"
+
+
 def test_ob_reference_object_by_name_finds_a_configured_driver(driver_emu: Speakeasy) -> None:
     emu = driver_emu.emu
     out = alloc(driver_emu, b"\xcc" * 4)
