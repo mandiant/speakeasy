@@ -524,7 +524,7 @@ class WinsockConfig(BaseModel):
 
     responses: list[FileEntry] = Field(
         default_factory=lambda: [_FILE_ENTRY.validate_python(item) for item in _DEFAULT_WINSOCK_RESPONSES],
-        description="Data that recv gives on a socket. The emulator uses only the default entry.",
+        description="Data that recv and recvfrom give on a socket. The emulator uses only the default entry.",
     )
 
 

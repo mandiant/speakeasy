@@ -621,6 +621,42 @@ class Ws2_32(api.ApiHandler):
 
         return rv
 
+    @apihook("recvfrom", argc=6, ordinal=17)
+    def recvfrom(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        int recvfrom(
+            SOCKET s,
+            char *buf,
+            int len,
+            int flags,
+            struct sockaddr *from,
+            int *fromlen
+        );
+
+        When the socket has no queued data, the call fails with WSAEWOULDBLOCK, as on a
+        non-blocking socket. The emulator does not keep the blocking mode of a socket, and a
+        blocking call with no data would wait forever. The sender is the connected peer of the
+        socket, else the default address of the config, else 127.0.0.1.
+        """
+        s, buf, blen, flags, from_, fromlen = argv
+
+        sock = self.netman.get_socket(s)
+        if not sock:
+            emu.set_last_error(winsock.WSAENOTSOCK)
+            return winsock.SOCKET_ERROR
+        if from_:
+            host = sock.connected_host or self.netman.get_address("default") or "127.0.0.1"
+            if self.write_sockaddr(emu, from_, fromlen, host, sock.connected_port):
+                return winsock.SOCKET_ERROR
+
+        data = self.netman.recv(sock, blen, flags & winsock.MSG_PEEK)
+        if not data:
+            emu.set_last_error(winsock.WSAEWOULDBLOCK)
+            return winsock.SOCKET_ERROR
+
+        self.mem_write(buf, data)
+        return len(data)
+
     @apihook("send", argc=4, ordinal=19)
     def send(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
         """

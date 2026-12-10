@@ -433,7 +433,7 @@ Speakeasy checks the values of the config before the emulation starts. A value t
     },
 
     "winsock": {
-      // Data that recv gives on a socket. The emulator uses only the default entry.
+      // Data that recv and recvfrom give on a socket. The emulator uses only the default entry.
       // An empty responses list gives no data.
       "responses": [
         {
