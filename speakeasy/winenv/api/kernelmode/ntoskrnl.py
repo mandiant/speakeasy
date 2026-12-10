@@ -54,6 +54,13 @@ def return_edx_eax(emu: "WindowsEmulator", value: int) -> int:
     return value & 0xFFFFFFFF
 
 
+def write_u64_to_ebx_ecx(emu: "WindowsEmulator", value: int) -> None:
+    """Write the high half of the 64-bit value to EBX and the low half to ECX."""
+    value &= 0xFFFFFFFFFFFFFFFF
+    emu.reg_write(_arch.X86_REG_EBX, value >> 32)
+    emu.reg_write(_arch.X86_REG_ECX, value & 0xFFFFFFFF)
+
+
 def get_signed64(value: int) -> int:
     return value - (1 << 64) if value >> 63 else value
 
@@ -67,6 +74,13 @@ def get_signed_quotient(a: int, b: int) -> int:
     """Divide as C does: round toward zero."""
     q = abs(a) // abs(b)
     return -q if (a < 0) != (b < 0) else q
+
+
+def allocate_eax_bytes_on_stack(emu: "WindowsEmulator", alignment: int) -> None:
+    """Move ESP down by the size in EAX, round it down to a multiple of alignment, and return to the caller."""
+    ret = emu.pop_stack()
+    emu.set_stack_ptr((emu.get_stack_ptr() - emu.reg_read(_arch.X86_REG_EAX)) & -alignment & 0xFFFFFFFF)
+    emu.set_pc(ret)
 
 
 def raise_divide_by_zero(emu: "WindowsEmulator") -> GeneratorHandler:
@@ -1025,6 +1039,43 @@ class Ntoskrnl(api.ApiHandler):
             return raise_divide_by_zero(emu)
         return return_edx_eax(emu, a % b)
 
+    @apihook("_alldvrm", argc=4, conv=_arch.CALL_CONV_STDCALL)
+    def _alldvrm(self, emu: "WindowsEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        LONGLONG _alldvrm(
+            LONGLONG dividend,
+            LONGLONG divisor
+        );
+
+        The x86 compiler helper returns the quotient in EDX:EAX and the
+        remainder in EBX:ECX. A divisor of 0 raises
+        STATUS_INTEGER_DIVIDE_BY_ZERO in the caller.
+        """
+        a, b = (get_signed64(v) for v in get_int64_args(argv))
+        if not b:
+            return raise_divide_by_zero(emu)
+        q = get_signed_quotient(a, b)
+        write_u64_to_ebx_ecx(emu, a - b * q)
+        return return_edx_eax(emu, q)
+
+    @apihook("_aulldvrm", argc=4, conv=_arch.CALL_CONV_STDCALL)
+    def _aulldvrm(self, emu: "WindowsEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        ULONGLONG _aulldvrm(
+            ULONGLONG dividend,
+            ULONGLONG divisor
+        );
+
+        The x86 compiler helper returns the quotient in EDX:EAX and the
+        remainder in EBX:ECX. A divisor of 0 raises
+        STATUS_INTEGER_DIVIDE_BY_ZERO in the caller.
+        """
+        a, b = get_int64_args(argv)
+        if not b:
+            return raise_divide_by_zero(emu)
+        write_u64_to_ebx_ecx(emu, a % b)
+        return return_edx_eax(emu, a // b)
+
     @apihook("_chkstk", argc=0, conv=_arch.CALL_CONV_CDECL)
     def _chkstk(self, emu: "WindowsEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
         """
@@ -1034,9 +1085,7 @@ class Ntoskrnl(api.ApiHandler):
         that size, and returns to the caller. The handler does not touch the
         pages of the new frame.
         """
-        ret = emu.pop_stack()
-        emu.set_stack_ptr((emu.get_stack_ptr() - emu.reg_read(_arch.X86_REG_EAX)) & 0xFFFFFFFF)
-        emu.set_pc(ret)
+        allocate_eax_bytes_on_stack(emu, 1)
 
     @apihook("_alloca_probe", argc=0, conv=_arch.CALL_CONV_CDECL)
     def _alloca_probe(self, emu: "WindowsEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -1046,6 +1095,36 @@ class Ntoskrnl(api.ApiHandler):
         The x86 compiler helper is the same function as _chkstk.
         """
         return self._chkstk(emu, argv, ctx)
+
+    @apihook("_alloca_probe_8", argc=0, conv=_arch.CALL_CONV_CDECL)
+    def _alloca_probe_8(self, emu: "WindowsEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        void _alloca_probe_8();
+
+        The x86 compiler helper does the same as _chkstk, and then rounds ESP
+        down to a multiple of 8.
+        """
+        allocate_eax_bytes_on_stack(emu, 8)
+
+    @apihook("_alloca_probe_16", argc=0, conv=_arch.CALL_CONV_CDECL)
+    def _alloca_probe_16(self, emu: "WindowsEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        void _alloca_probe_16();
+
+        The x86 compiler helper does the same as _chkstk, and then rounds ESP
+        down to a multiple of 16.
+        """
+        allocate_eax_bytes_on_stack(emu, 16)
+
+    @apihook("__chkstk", argc=0)
+    def __chkstk(self, emu: "WindowsEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        void __chkstk();
+
+        The x64 compiler helper takes the frame size in RAX and returns with
+        RAX and RSP unchanged. The caller then moves RSP. The handler does
+        not touch the pages of the new frame.
+        """
 
     @apihook("RtlMoveMemory", argc=3)
     def RtlMoveMemory(self, emu: "WindowsEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
