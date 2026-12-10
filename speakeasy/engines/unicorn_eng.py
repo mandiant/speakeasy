@@ -117,6 +117,8 @@ class EmuEngine:
         # Unicorn can call a removed hook until the current block ends, so keep the callbacks of the hooks that
         # hook_remove removed until emu_start returns.
         self._removed_callbacks: list[ct._CFunctionType] = []
+        # The Unicorn regions change only through the map methods of this class, which clear this copy.
+        self._regions: tuple[tuple[int, int, int], ...] | None = None
         self.timer: StartTimer = StartTimer(self.stop)
 
         self.regs: dict[int, int] = {
@@ -222,6 +224,7 @@ class EmuEngine:
             raise EngineError("Invalid bitness")
 
         self.emu = uc.Uc(_arch, _mode)
+        self._regions = None
         self.mode = _mode
         # A probe creates a Unicorn instance, and that can make a running start with a timeout
         # stop as timed out. Probe now, while nothing runs.
@@ -249,17 +252,21 @@ class EmuEngine:
         """Map memory in the engine."""
         assert self.emu is not None
         perm = self.perms.get(perms, uc.UC_PROT_ALL)
+        self._regions = None
         return self.emu.mem_map(base, size, perm)
 
     def mem_unmap(self, addr, size):
         """Unmap memory in the engine."""
         assert self.emu is not None
+        self._regions = None
         return self.emu.mem_unmap(addr, size)
 
     def mem_regions(self):
         """Get the mapped regions of the engine."""
         assert self.emu is not None
-        return self.emu.mem_regions()
+        if self._regions is None:
+            self._regions = tuple(self.emu.mem_regions())
+        return self._regions
 
     def mem_write(self, addr, data):
         """Write data into the address space of the engine."""
@@ -279,6 +286,7 @@ class EmuEngine:
         """Change the protection of pages in the engine."""
         assert self.emu is not None
         perm = self.perms.get(perms, uc.UC_PROT_ALL)
+        self._regions = None
         result = self.emu.mem_protect(addr, size, perm)
         # Unicorn keeps translations and TLB entries made under the old protections,
         # which would let code run or memory be read that the new ones deny.
