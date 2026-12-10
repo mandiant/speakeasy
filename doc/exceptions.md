@@ -20,6 +20,8 @@ an `exception` event for each exception that the emulator sends to a handler.
   sets them with `SetThreadContext`, or a handler sets them in its context
   record.
 - `RaiseException` and `RtlRaiseException`.
+- The x86 division helpers `_alldiv`, `_allrem`, `_aulldiv` and `_aullrem`,
+  when the divisor is 0.
 - `_CxxThrowException` of msvcrt, with the record that the MSVC runtime raises
   for a C++ `throw`.
 - An API handler that accesses a guest pointer that is not valid. The emulator

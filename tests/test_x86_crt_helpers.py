@@ -7,8 +7,7 @@ from speakeasy import Speakeasy
 from speakeasy.winenv import arch as e_arch
 from tests.guest_harness import guest_call
 from tests.handler_harness import call
-
-STATUS_INTEGER_DIVIDE_BY_ZERO = 0xC0000094
+from tests.test_cpu_exceptions import RETURN_42, STATUS_INTEGER_DIVIDE_BY_ZERO, vectored_handler_x86
 
 
 def dword(value: int) -> bytes:
@@ -69,13 +68,11 @@ def test_division_by_zero_raises_an_exception_in_the_guest(config: dict[str, Any
         emu = se.emu
         code, data = se.mem_alloc(0x1000), se.mem_alloc(0x1000)
         handler = code + 0x800
-        se.mem_write(handler, b"\x8b\x44\x24\x04\x8b\x00\x8b\x00\xa3" + dword(data))  # [data] = ExceptionCode
-        se.mem_write(handler + 13, b"\xb8\xff\xff\xff\xff\xc2\x04\x00")  # return EXCEPTION_CONTINUE_EXECUTION
+        se.mem_write(handler, vectored_handler_x86(data, 0))
 
         main = guest_call(4, emu.get_proc("kernel32", "AddVectoredExceptionHandler"), 1, handler)
         main += guest_call(4, emu.get_proc("ntdll", "_aulldiv"), 5, 0, 0, 0)
-        main += b"\xb8\x2a\x00\x00\x00\xc3"  # mov eax, 42; ret
-        se.mem_write(code, main)
+        se.mem_write(code, main + RETURN_42)
 
         se.call(code)
 

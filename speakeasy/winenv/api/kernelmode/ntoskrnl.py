@@ -77,7 +77,10 @@ def raise_divide_by_zero(emu: "WindowsEmulator") -> GeneratorHandler:
         UnhandledException: if exception dispatch is off, or no guest handler takes the exception.
     """
     if not emu.config.exceptions.dispatch:
-        raise seh.UnhandledException(ddk.STATUS_INTEGER_DIVIDE_BY_ZERO, emu.get_ret_address())
+        # The error has the pc of the API call, the same as when no guest handler takes the exception
+        frame = emu.active_api_frame
+        pc = frame.call_pc if frame else None
+        raise seh.UnhandledException(ddk.STATUS_INTEGER_DIVIDE_BY_ZERO, emu.get_ret_address(), pc=pc)
     dispatch_exception = emu.exception_dispatcher().dispatch_exception
     return (yield from seh.raise_in_caller(emu, ddk.STATUS_INTEGER_DIVIDE_BY_ZERO, 0, (), dispatch_exception))
 
@@ -1041,7 +1044,7 @@ class Ntoskrnl(api.ApiHandler):
 
         The x86 compiler helper is the same function as _chkstk.
         """
-        self._chkstk(emu, argv, ctx)
+        return self._chkstk(emu, argv, ctx)
 
     @apihook("RtlMoveMemory", argc=3)
     def RtlMoveMemory(self, emu: "WindowsEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
