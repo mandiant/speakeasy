@@ -7,7 +7,7 @@ import pytest
 
 from speakeasy import Speakeasy
 from speakeasy.config import SpeakeasyConfig
-from tests.handler_harness import alloc, call, load_emu
+from tests.handler_harness import alloc, call, load_emu, start_process
 
 # 2026-10-31T15:15:00Z
 START_TIME_UNIX = 1793459700
@@ -55,6 +55,7 @@ def test_random_seed_changes_the_random_values(
 
 
 def get_clock_values(se: Speakeasy) -> list[int]:
+    start_process(se)
     buf = alloc(se, b"\x00" * 260)
     values = [int.from_bytes(se.mem_read(KUSER_SYSTEM_TIME, 8), "little")]
     for dll, name, argv in [
