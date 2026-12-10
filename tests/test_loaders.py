@@ -1,7 +1,8 @@
 import logging
 import struct
+from collections.abc import Callable
 from pathlib import Path
-from types import SimpleNamespace
+from typing import Any
 
 import pefile
 import pytest
@@ -13,6 +14,7 @@ from speakeasy.errors import InputError, NotSupportedError
 from speakeasy.windows.api_image import ApiExportSpec, ApiModuleLoader
 from speakeasy.windows.common import _PeParser
 from speakeasy.windows.loaders import PeLoader, relocate_image
+from speakeasy.winenv.api.api import ApiHandler
 from speakeasy.winenv.api.sigdb import SignatureDatabase
 from tests.pe_builder import build_pe
 from tests.test_api_image import build, image_bytes
@@ -21,18 +23,24 @@ from tests.test_export_catalog import _source
 SECTION_PAST_EOF_EXE = "04ca62db586d451d22f2477cf90b94db3f012281666248c15aca18661d7fe3b4.exe.xz"
 
 
-def test_api_module_loader_make_image():
-    class FakeApiHandler:
-        def __init__(self):
-            self.funcs = {
-                "CreateFileW": ("CreateFileW", None, 7, "stdcall", None),
-                "CloseHandle": ("CloseHandle", None, 1, "stdcall", None),
-            }
-            self.data = {"GlobalCounter": 0x1234}
+def make_handler(funcs: dict[str, int | None], data: tuple[str, ...] = ()) -> object:
+    """Make a handler with an API hook for each name and ordinal in ``funcs`` and a data hook for each ``data`` name."""
+    attrs = {name: ApiHandler.apihook(name, argc=1, ordinal=ordinal)(make_hook()) for name, ordinal in funcs.items()}
+    attrs.update({name: ApiHandler.impdata(name)(make_hook()) for name in data})
+    return type("FakeApiHandler", (), attrs)()
 
+
+def make_hook() -> Callable[..., int]:
+    def hook(*_args: Any) -> int:
+        return 0
+
+    return hook
+
+
+def test_api_module_loader_make_image():
     loader = ApiModuleLoader(
         name="kernel32",
-        api=FakeApiHandler(),
+        api=make_handler({"CreateFileW": None, "CloseHandle": None}, ("GlobalCounter",)),
         arch=_arch.ARCH_X86,
         base=0x76000000,
         emu_path="C:\\Windows\\System32\\kernel32.dll",
@@ -48,14 +56,9 @@ def test_api_module_loader_make_image():
 
 
 def test_api_module_loader_sections_within_image():
-    class FakeApiHandler:
-        def __init__(self, count):
-            self.funcs = {f"Func{i}": (f"Func{i}", None, 1, "stdcall", i) for i in range(count)}
-            self.data = {}
-
     loader = ApiModuleLoader(
         name="kernel32",
-        api=FakeApiHandler(200),
+        api=make_handler({f"Func{i}": i for i in range(200)}),
         arch=_arch.ARCH_X86,
         base=0x76000000,
         emu_path="C:\\Windows\\System32\\kernel32.dll",
@@ -87,7 +90,7 @@ def test_api_loader_combines_catalog_and_handler_surfaces(tmp_path, architecture
         name_prefixes={"examplelib": ["Exp"]},
     )
     database = SignatureDatabase([source])
-    api = SimpleNamespace(funcs={"HandlerOnly": ("HandlerOnly", None, 0, "stdcall", 30)}, data={"Counter": None})
+    api = make_handler({"HandlerOnly": 30}, ("Counter",))
     image = ApiModuleLoader(
         name="examplelib", api=api, arch=architecture, base=0x60000000, emu_path="examplelib.dll", signature_db=database
     ).make_image()
