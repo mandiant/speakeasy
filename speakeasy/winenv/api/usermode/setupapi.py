@@ -19,7 +19,6 @@ class SetupApi(api.ApiHandler):
 
     def __init__(self, emu):
         super().__init__(emu)
-        super().__get_hook_attrs__(self)
 
     @apihook("SetupDiEnumDeviceInfo", argc=3)
     def SetupDiEnumDeviceInfo(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):

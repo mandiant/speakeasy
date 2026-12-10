@@ -39,9 +39,6 @@ class DnsApi(api.ApiHandler):
 
     def __init__(self, emu):
         super().__init__(emu)
-        self.funcs = {}
-        self.data = {}
-        super().__get_hook_attrs__(self)
         self.netman: NetworkManager = emu.get_network_manager()
 
     @apihook("DnsQuery_", argc=6)

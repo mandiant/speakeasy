@@ -82,16 +82,12 @@ class Netio(api.ApiHandler):
     def __init__(self, emu):
         super().__init__(emu)
 
-        self.funcs = {}
-        self.data = {}
         self.wsk_registrations: dict[int, int] = {}
         self.wsk_sockets: dict[int, WskSocket] = {}
         self.provider_npi: wsk.WSK_PROVIDER_NPI | None = None
 
         self.win = wsk
         self.nt = ntos
-
-        super().__get_hook_attrs__(self)
 
         self.prov_disp: wsk.WSK_PROVIDER_DISPATCH = self.win.WSK_PROVIDER_DISPATCH(emu.get_ptr_size())
         self.prov_disp.Version = 0x100

@@ -23,11 +23,6 @@ class ComApi(api.ApiHandler):
     def __init__(self, emu):
         super().__init__(emu)
 
-        self.funcs = {}
-        self.data = {}
-
-        super().__get_hook_attrs__(self)
-
     # First argument (self) is not reflected in method definitions; note this increases argc by 1
     @apihook("IUnknown.QueryInterface", argc=3)
     def IUnknown_QueryInterface(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):

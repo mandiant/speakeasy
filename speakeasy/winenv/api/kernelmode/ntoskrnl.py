@@ -114,13 +114,9 @@ class Ntoskrnl(api.ApiHandler):
     def __init__(self, emu):
         super().__init__(emu)
 
-        self.funcs = {}
-        self.data = {}
         self.emu = emu
 
         self.win = ntos
-
-        super().__get_hook_attrs__(self)
 
     @impdata("IoDriverObjectType")
     def IoDriverObjectType(self, ptr):

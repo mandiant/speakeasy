@@ -19,7 +19,6 @@ class D3d11(api.ApiHandler):
 
     def __init__(self, emu):
         super().__init__(emu)
-        super().__get_hook_attrs__(self)
 
     def clear_outputs(self, pointers, feature_level):
         for address in pointers:

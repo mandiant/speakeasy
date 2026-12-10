@@ -56,11 +56,7 @@ class Ntdll(ExceptionApis, api.ApiHandler):
     def __init__(self, emu):
         super().__init__(emu)
 
-        self.funcs = {}
-        self.data = {}
         self.random_values: list[int] = list(RTL_RANDOM_VALUES)
-
-        super().__get_hook_attrs__(self)
 
     @apihook("RtlGetLastWin32Error", argc=0)
     def RtlGetLastWin32Error(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):

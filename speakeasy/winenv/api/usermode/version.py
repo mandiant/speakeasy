@@ -80,9 +80,6 @@ class Version(api.ApiHandler):
 
     def __init__(self, emu):
         super().__init__(emu)
-        self.funcs = {}
-        self.data = {}
-        super().__get_hook_attrs__(self)
 
     def get_module_resource(self, emu, path):
         lowered = path.lower()

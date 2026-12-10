@@ -58,14 +58,11 @@ class GDI32(api.ApiHandler):
     def __init__(self, emu):
         super().__init__(emu)
 
-        self.funcs = {}
-        self.data = {}
         self.count: int = 0
         self.stock_objects: dict[int, int] = {}
         self.selected: dict[int, int] = {}
         self.handles: set[int] = set()
         self.dcs: set[int] = set()
-        super().__get_hook_attrs__(self)
 
     def new_handle(self, emu: "Win32Emulator") -> int:
         hnd = emu.handle_allocator.allocate_handle()

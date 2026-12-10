@@ -32,13 +32,9 @@ class Ws2_32(api.ApiHandler):
     def __init__(self, emu):
         super().__init__(emu)
 
-        self.funcs = {}
-        self.data = {}
         self.addr_bufs: dict[str, int] = {}
         self.netman: NetworkManager = emu.get_network_manager()
         self.wstypes = wstypes
-
-        super().__get_hook_attrs__(self)
 
     @apihook("WSAStartup", argc=2, conv=_arch.CALL_CONV_STDCALL, ordinal=115)
     def WSAStartup(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):

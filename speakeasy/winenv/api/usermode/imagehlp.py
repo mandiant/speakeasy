@@ -18,7 +18,6 @@ class Imagehlp(api.ApiHandler):
 
     def __init__(self, emu):
         super().__init__(emu)
-        super().__get_hook_attrs__(self)
 
     @apihook("CheckSumMappedFile", argc=4)
     def CheckSumMappedFile(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):

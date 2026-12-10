@@ -85,12 +85,8 @@ class Shlwapi(api.ApiHandler):
     def __init__(self, emu):
         super().__init__(emu)
 
-        self.funcs = {}
-        self.data = {}
         self.window_hooks: dict[int, tuple] = {}
         self.handle: int = 0
-
-        super().__get_hook_attrs__(self)
 
     def join_windows_path(self, *args, **kwargs):
         parts = [x.replace("\\", "/") for x in args]

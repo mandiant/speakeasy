@@ -51,13 +51,9 @@ class AdvApi32(api.ApiHandler):
 
     def __init__(self, emu):
         super().__init__(emu)
-        self.funcs = {}
-        self.data = {}
         self.md5_contexts: dict[int, hashlib._Hash] = {}
         self.k32types = k32defs
         self.win = adv32defs
-
-        super().__get_hook_attrs__(self)
 
     @apihook("RegOpenKey", argc=3, conv=_arch.CALL_CONV_STDCALL)
     def RegOpenKey(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):

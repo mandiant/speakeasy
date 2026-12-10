@@ -21,7 +21,6 @@ class Secur32(api.ApiHandler):
 
     def __init__(self, emu):
         super().__init__(emu)
-        super().__get_hook_attrs__(self)
 
     @apihook("GetUserNameEx", argc=3, conv=_arch.CALL_CONV_STDCALL)
     def GetUserNameEx(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):

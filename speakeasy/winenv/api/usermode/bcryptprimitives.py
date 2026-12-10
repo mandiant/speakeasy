@@ -17,9 +17,6 @@ class Bcryptprimitives(api.ApiHandler):
 
     def __init__(self, emu):
         super().__init__(emu)
-        self.funcs = {}
-        self.data = {}
-        super().__get_hook_attrs__(self)
 
     @apihook("ProcessPrng", argc=2)
     def ProcessPrng(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):

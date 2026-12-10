@@ -24,11 +24,6 @@ class Usbd(api.ApiHandler):
     def __init__(self, emu):
         super().__init__(emu)
 
-        self.funcs = {}
-        self.data = {}
-
-        super().__get_hook_attrs__(self)
-
     @apihook("USBD_ValidateConfigurationDescriptor", argc=5)
     def USBD_ValidateConfigurationDescriptor(
         self, emu: "WinKernelEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT

@@ -25,11 +25,6 @@ class Ncrypt(api.ApiHandler):
     def __init__(self, emu):
         super().__init__(emu)
 
-        self.funcs = {}
-        self.data = {}
-
-        super().__get_hook_attrs__(self)
-
     @apihook("NCryptOpenStorageProvider", argc=3)
     def NCryptOpenStorageProvider(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
         """

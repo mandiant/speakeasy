@@ -205,8 +205,6 @@ class User32(api.ApiHandler):
     def __init__(self, emu):
         super().__init__(emu)
 
-        self.funcs = {}
-        self.data = {}
         self.window_hooks: dict[int, tuple[int, int, int]] = {}
         self.wndprocs: dict[int, int] = {}
         self.window_longs: dict[int, dict[int, int]] = {}
@@ -220,8 +218,6 @@ class User32(api.ApiHandler):
         self.synthetic_async_key_index: int = 0
         self.synthetic_hook_keys: list[int] = [0x41, 0x42, 0x43]
         self.synthetic_hook_key_index: int = 0
-
-        super().__get_hook_attrs__(self)
 
     def new_window_handle(self):
         """Get the handle of a new window that EnumWindows does not give."""
