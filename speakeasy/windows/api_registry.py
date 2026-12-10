@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ntpath
 from bisect import bisect_right, insort
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from speakeasy import common
@@ -32,11 +32,11 @@ def symbol_ref(value: str | int) -> str | int:
     return value
 
 
-@dataclass
+@dataclass(slots=True)
 class ApiEntry:
     module: RuntimeModule
     export: ExportEntry
-    names: list[str] = field(default_factory=list)
+    first_name: str | None = None
     trap: int | None = None
     initialized: bool = False
     binding_module: str | None = None
@@ -48,7 +48,7 @@ class ApiEntry:
 
     @property
     def name(self) -> str:
-        return self.binding_name or (self.names[0] if self.names else f"ordinal_{self.export.ordinal}")
+        return self.binding_name or self.first_name or f"ordinal_{self.export.ordinal}"
 
     @property
     def dll(self) -> str:
@@ -69,6 +69,7 @@ class ApiRegistry:
         self.traps: dict[int, ApiEntry] = {}
         self.names: dict[int, dict[str, ApiEntry]] = {}
         self.ordinals: dict[int, dict[int, ApiEntry]] = {}
+        self.data_entries: list[ApiEntry] = []
         self.dynamic_offsets: dict[int, int] = {}
         # The block hook on each synthetic module that records the call site, by module.
         self._entry_hooks: dict[int, common.BlockHook] = {}
@@ -76,7 +77,13 @@ class ApiRegistry:
         self._addresses: list[int] = []
         self._trap_count: int = 0
 
-    def _allocate_trap(self) -> int:
+    def _allocate_traps(self, count: int) -> int:
+        """
+        Allocate ``count`` consecutive API tokens. Return the first token.
+
+        Raises:
+            WindowsEmuError: if the token reservation has no address space or no free tokens.
+        """
         if self.trap_base is None:
             base, size = self.emu.get_valid_ranges(self.TRAP_SIZE, addr=0xF0000000)
             if base + size > 0x100000000:
@@ -84,9 +91,9 @@ class ApiRegistry:
             self.emu.mem_reserve(size, base=base, tag="emu.api_traps")
             self.trap_base = base
         offset = self._trap_count * self.TRAP_STRIDE
-        if offset >= self.TRAP_SIZE:
+        if offset + count * self.TRAP_STRIDE > self.TRAP_SIZE:
             raise WindowsEmuError("API trap reservation exhausted")
-        self._trap_count += 1
+        self._trap_count += count
         return self.trap_base + offset
 
     def unregister_module(self, module: RuntimeModule) -> None:
@@ -97,6 +104,7 @@ class ApiRegistry:
             if entry.trap is not None:
                 self.traps.pop(entry.trap, None)
         self._addresses = sorted(self.entries)
+        self.data_entries = [entry for entry in self.data_entries if entry.module is not module]
         hook = self._entry_hooks.pop(id(module), None)
         if hook is not None:
             self.emu.remove_hook(hook)
@@ -119,24 +127,50 @@ class ApiRegistry:
             self._entry_hooks[id(module)] = self.emu.add_block_hook(
                 cb=self.emu._hook_block_api_entry, begin=module.base, end=module.base + module.image_size - 1
             )
+        entries = self.entries
+        stubs: list[ApiEntry] = []
+        added: list[int] = []
         for export in module.get_exports():
-            if not export.address:
+            address = export.address
+            if not address:
                 continue
-            entry = self.entries.get(export.address)
+            entry = entries.get(address)
             if entry is None:
-                entry = ApiEntry(module, export)
+                entry = entries[address] = ApiEntry(module, export)
+                added.append(address)
                 if synthetic and export.kind == "function" and not export.forwarder:
-                    entry.trap = self._allocate_trap()
-                    code = encode_api_stub(module.arch, export.address, entry.trap)
-                    self.emu.mem_write(export.address, code)
-                    self.traps[entry.trap] = entry
-                self.entries[export.address] = entry
-                insort(self._addresses, export.address)
-            if export.name:
-                if export.name not in entry.names:
-                    entry.names.append(export.name)
-                by_name[export.name] = entry
+                    stubs.append(entry)
+                elif export.kind == "data":
+                    self.data_entries.append(entry)
+            name = export.name
+            if name:
+                if entry.first_name is None:
+                    entry.first_name = name
+                by_name[name] = entry
             by_ordinal[export.ordinal] = entry
+        if added:
+            self._addresses.extend(added)
+            self._addresses.sort()
+        if stubs:
+            self._write_stubs(module.arch, stubs)
+
+    def _write_stubs(self, arch: int, stubs: list[ApiEntry]) -> None:
+        """Give each entry an API token, and write the stubs that jump to the tokens."""
+        trap = self._allocate_traps(len(stubs))
+        codes = []
+        for entry in stubs:
+            entry.trap = trap
+            self.traps[trap] = entry
+            codes.append(encode_api_stub(arch, entry.export.address, trap))
+            trap += self.TRAP_STRIDE
+        # One write for all stubs: each write of the engine drops the translated code of its range.
+        start = min(entry.export.address for entry in stubs)
+        end = max(entry.export.address + len(code) for entry, code in zip(stubs, codes))
+        span = bytearray(self.emu.mem_read(start, end - start))
+        for entry, code in zip(stubs, codes):
+            offset = entry.export.address - start
+            span[offset : offset + len(code)] = code
+        self.emu.mem_write(start, bytes(span))
 
     def lookup(self, module: RuntimeModule, reference: str | int) -> ApiEntry | None:
         reference = symbol_ref(reference)
@@ -159,8 +193,8 @@ class ApiRegistry:
             ordinal=reference if isinstance(reference, int) else 0,
             kind="function",
         )
-        trap = self._allocate_trap()
-        entry = ApiEntry(module, export, [reference] if isinstance(reference, str) else [], trap)
+        trap = self._allocate_traps(1)
+        entry = ApiEntry(module, export, reference if isinstance(reference, str) else None, trap)
         stub = encode_api_stub(module.arch, address, trap).ljust(API_SLOT_SIZE - API_ENTRY_OFFSET, b"\xcc")
         self.emu.mem_write(slot, b"\x90" * API_ENTRY_OFFSET + stub)
         self.entries[address] = entry
