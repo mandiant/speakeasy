@@ -61,7 +61,12 @@ def test_image_is_a_mapped_pe_with_documented_section_permissions(architecture, 
 
 
 def test_export_directory_sorts_names_and_keeps_sparse_ordinals():
-    specs = [ApiExportSpec("Zulu", 100), ApiExportSpec("Alpha", 10), ApiExportSpec(None, 12), ApiExportSpec("Middle")]
+    specs = [
+        ApiExportSpec("Zulu", 100),
+        ApiExportSpec("Alpha", 10),
+        ApiExportSpec(None, 12),
+        ApiExportSpec("Middle", 1),
+    ]
     image = build(specs)
     pe = pefile.PE(data=image_bytes(image))
     directory = pe.DIRECTORY_ENTRY_EXPORT.struct
