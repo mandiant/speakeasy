@@ -6,6 +6,8 @@ from collections.abc import MutableMapping
 from ctypes import *  # noqa
 from typing import Annotated, Any, get_args, get_origin, get_type_hints
 
+CTYPE_BASES = (ct._SimpleCData, ct.Structure, ct.Union, ct.Array)
+
 
 class EmuStructException(Exception):
     """``create_struct`` raises this exception when it cannot construct a nested struct."""
@@ -100,12 +102,13 @@ class EmuStruct(metaclass=CMeta):
 
     def __init__(self, ptr_size=0, pack=0):
         # ``__setattr__`` raises AttributeError until ``__struct__`` exists, so write ``__dict__`` directly.
-        self.__dict__["__pack__"] = pack
-        self.__dict__["__struct__"] = None
-        self.__dict__["__fields__"] = []
-        self.__dict__["__ptrsize__"] = ptr_size
-        self.__dict__["__filtermap__"] = {}
-        self.__dict__.update(self.get_declared_fields())
+        attrs = object.__getattribute__(self, "__dict__")
+        attrs["__pack__"] = pack
+        attrs["__struct__"] = None
+        attrs["__fields__"] = []
+        attrs["__ptrsize__"] = ptr_size
+        attrs["__filtermap__"] = {}
+        attrs.update(self.get_declared_fields())
 
     @classmethod
     def get_declared_fields(cls) -> list[tuple[str, Any]]:
@@ -139,11 +142,6 @@ class EmuStruct(metaclass=CMeta):
             self.__dict__.pop(name, None)
             self.__dict__[name] = ctype
 
-    def _is_ctype(self, obj):
-        """Test whether the object has a ctype base."""
-        tests = (ct._SimpleCData, ct.Structure, ct.Union, ct.Array)
-        return any([issubclass(obj, t) for t in tests])
-
     def create_struct(self):
         """
         Build the ctypes struct from the field attributes in ``__dict__``.
@@ -154,59 +152,52 @@ class EmuStruct(metaclass=CMeta):
         Raises:
             EmuStructException: if the constructor of a nested struct does not accept ``ptr_size``.
         """
-        if self.__struct__:
+        attrs = object.__getattribute__(self, "__dict__")
+        if attrs["__struct__"]:
             return
 
-        for d, obj in self.__dict__.items():
-            try:
-                if isinstance(obj, tuple):
-                    if issubclass(obj[0], EmuStruct):
-                        _type, count = obj
-
-                        try:
-                            tmp = _type(self.__ptrsize__, self.__pack__)
-                            array = [_type(self.__ptrsize__, self.__pack__) for i in range(count)]
-                        except TypeError:
-                            try:
-                                tmp = _type(self.__ptrsize__)
-                                array = [_type(self.__ptrsize__) for i in range(count)]
-                            except TypeError as e:
-                                raise EmuStructException(str(e)) from e
-
-                        ctarray = tmp.__struct__.__class__ * count
-
-                        self.__filtermap__.update({d: array})
-                        self.__fields__.append((d, ctarray))
-                    elif issubclass(obj[0], Ptr):
-                        _type, count = obj
-                        ptype = self.get_ptr_field()
-                        self.__fields__.append((d, (ptype * count)))
-
-            except TypeError:
-                continue
-            try:
-                if self._is_ctype(obj):
-                    self.__fields__.append((d, obj))
+        fields = attrs["__fields__"]
+        filtermap = attrs["__filtermap__"]
+        ptr_field = self.get_ptr_field()
+        for name, obj in attrs.items():
+            if isinstance(obj, tuple):
+                if len(obj) != 2 or not isinstance(obj[0], type):
+                    continue
+                _type, count = obj
+                if issubclass(_type, EmuStruct):
+                    array = [self._new_nested(_type) for _ in range(count)]
+                    filtermap[name] = array
+                    element = array[0] if array else self._new_nested(_type)
+                    fields.append((name, type(element.__struct__) * count))
+                elif issubclass(_type, Ptr):
+                    fields.append((name, ptr_field * count))
+            elif isinstance(obj, type):
+                if issubclass(obj, CTYPE_BASES):
+                    fields.append((name, obj))
                 elif issubclass(obj, Ptr):
-                    self.__fields__.append((d, self.get_ptr_field()))
-
-                elif issubclass(obj, EmuStruct):
+                    fields.append((name, ptr_field))
+                elif issubclass(obj, EmuStruct) and obj.__name__ != type(self).__name__:
                     # ``__getattribute__`` returns the nested EmuStruct from ``__filtermap__``, not its ctypes struct.
-                    if obj.__name__ != self.__class__.__name__:
-                        try:
-                            filt = obj(self.__ptrsize__, self.__pack__)
-                        except TypeError:
-                            try:
-                                filt = obj(self.__ptrsize__)
-                            except TypeError as e:
-                                raise EmuStructException(str(e)) from e
-                        cts = filt.__struct__
-                        self.__filtermap__.update({d: filt})
-                        self.__fields__.append((d, cts.__class__))
-
-            except TypeError:
-                continue
+                    nested = self._new_nested(obj)
+                    filtermap[name] = nested
+                    fields.append((name, type(nested.__struct__)))
         self.__init_struct()
+
+    def _new_nested(self, cls):
+        """
+        Create a nested struct with the ``ptr_size`` and ``pack`` of this struct.
+
+        Raises:
+            EmuStructException: if the constructor of ``cls`` does not accept ``ptr_size``.
+        """
+        attrs = object.__getattribute__(self, "__dict__")
+        try:
+            return cls(attrs["__ptrsize__"], attrs["__pack__"])
+        except TypeError:
+            try:
+                return cls(attrs["__ptrsize__"])
+            except TypeError as e:
+                raise EmuStructException(str(e)) from e
 
     def get_ptr_field(self):
         """Get the ctypes type for a pointer of ``ptr_size``."""
@@ -247,9 +238,7 @@ class EmuStruct(metaclass=CMeta):
         self._link_cstructs(self)
 
         struct = self.__struct__
-        buf = (ct.c_ubyte * ct.sizeof(struct))()
-        ct.memmove(buf, ct.byref(struct), ct.sizeof(struct))
-        return bytes(buf[:])
+        return ct.string_at(ct.addressof(struct), ct.sizeof(struct))
 
     def sizeof(self):
         """Get the size of the C structure."""
