@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes as ct
 import functools
+import struct
 
 import unicorn as uc
 import unicorn.x86_const as u
@@ -17,6 +18,7 @@ from unicorn.unicorn_py3.unicorn import (
 from unicorn.unicorn_py3.unicorn import (
     HOOK_MEM_INVALID_CFUNC as UC_HOOK_MEM_INVALID_CB,
 )
+from unicorn.unicorn_py3.unicorn import uc_mem_region
 from unicorn.unicorn_py3.unicorn import uclib as _uc
 
 from speakeasy import common
@@ -35,6 +37,8 @@ UC_HOOK_INSN_SYSCALL_CB = ct.CFUNCTYPE(None, uc_engine, ct.c_void_p)
 UC_HOOK_INSN_CPUID_CB = ct.CFUNCTYPE(ct.c_int, uc_engine, ct.c_void_p)
 CPUID_HYPERVISOR_PRESENT = 1 << 31
 hook_id = uc_hook_h()
+# The layout of the uc_mem_region array that uc_mem_regions returns: begin, end, perms.
+MEM_REGION = struct.Struct("=QQI4x")
 
 
 @functools.cache
@@ -265,7 +269,17 @@ class EmuEngine:
         """Get the mapped regions of the engine."""
         assert self.emu is not None
         if self._regions is None:
-            self._regions = tuple(self.emu.mem_regions())
+            # The binding makes a ctypes structure for each region, which is slow when there are many regions.
+            regions = ct.POINTER(uc_mem_region)()
+            count = ct.c_uint32()
+            status = _uc.uc_mem_regions(self.emu._uch, ct.byref(regions), ct.byref(count))
+            if status != uc.UC_ERR_OK:
+                raise uc.UcError(status)
+            try:
+                data = ct.string_at(regions, count.value * MEM_REGION.size)
+            finally:
+                _uc.uc_free(regions)
+            self._regions = tuple(MEM_REGION.iter_unpack(data))
         return self._regions
 
     def mem_write(self, addr, data):
