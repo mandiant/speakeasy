@@ -439,6 +439,7 @@ class EmuEngine:
         self._removed_callbacks.append(self._callbacks.pop(hid))
 
     def close(self):
+        self.timer.close()
         if self.emu is None:
             return
         for hid in list(self._callbacks):
