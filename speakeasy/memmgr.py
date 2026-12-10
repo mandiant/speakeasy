@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
@@ -12,6 +12,35 @@ from speakeasy.errors import OutOfMemoryError
 if TYPE_CHECKING:
     from speakeasy.config import SpeakeasyConfig
     from speakeasy.engines.unicorn_eng import EmuEngine
+
+
+def get_protection_regions(
+    size: int, perms: int, protections: Sequence[tuple[int, int, int]]
+) -> list[tuple[int, int, int]]:
+    """
+    Get the (start, end, perms) of each region of a map of ``size`` bytes, as offsets.
+
+    Each boundary of a part of ``protections`` starts a region. The last part that contains a region gives
+    its permissions.
+
+    Raises:
+        ValueError: if a part is outside the map.
+    """
+    points = {0, size}
+    for offset, length, _ in protections:
+        if offset < 0 or offset + length > size:
+            raise ValueError(f"protection 0x{offset:x}+0x{length:x} is outside the map of 0x{size:x} bytes")
+        if length:
+            points.update((offset, offset + length))
+    bounds = sorted(points)
+    regions = []
+    for start, end in zip(bounds, bounds[1:]):
+        region_perms = perms
+        for offset, length, part_perms in protections:
+            if offset <= start and end <= offset + length:
+                region_perms = part_perms
+        regions.append((start, end, region_perms))
+    return regions
 
 
 class MemMap:
@@ -146,6 +175,7 @@ class MemoryManager:
         shared: bool = False,
         process: Any = None,
         dep: bool = True,
+        protections: Sequence[tuple[int, int, int]] = (),
     ) -> int:
         """
         Map memory and return its address.
@@ -154,8 +184,13 @@ class MemoryManager:
         block, which the emulator maps RWX. Otherwise the emulator maps a page-aligned range at or after
         ``base``. ``perms`` is the protection that the guest asked for. See ``get_native_perms`` for ``dep``.
 
+        ``protections`` is a list of (offset, size, perms) that give a different protection to parts of a
+        page-aligned map. The engine regions are the same as from a ``mem_protect`` call for each part in
+        order, but one map for each region costs less than a split of the region.
+
         Raises:
             OutOfMemoryError: if no free range fits below the address limit.
+            ValueError: if a part of ``protections`` is outside the map.
         """
         if not process and tag and not tag.startswith("emu"):
             process = self.get_current_process()
@@ -189,7 +224,8 @@ class MemoryManager:
         if size > self.block_size:
             block_size = size
         mm = MemMap(base, size, tag, perms, flags, base, block_size, shared, process)
-        self.emu_eng.mem_map(base, size, perms=self.get_native_perms(perms, dep=dep))
+        for start, end, region_perms in get_protection_regions(size, perms, protections):
+            self.emu_eng.mem_map(base + start, end - start, perms=self.get_native_perms(region_perms, dep=dep))
         self.maps.append(mm)
         self._hook_mem_map_dispatch(mm)
         return base
@@ -321,20 +357,17 @@ class MemoryManager:
         elif total % page_size:
             total += page_size - (total % page_size)
 
-        curr: list[int] = []
-        for m in self.get_mem_regions():
-            curr += range(m[0], m[1], page_size)
+        # The ranges start on a page boundary. The end of an engine region is its last byte.
+        ranges = [(start, end + 1) for start, end, _ in self.get_mem_regions()]
+        ranges += [(r.base, r.base + -(-r.size // page_size) * page_size) for r in self.mem_reserves]
+        ranges.sort()
 
-        for res in self.mem_reserves:
-            curr += range(res.base, (res.base + res.size), page_size)
-
-        curr = sorted(set(curr))
-
-        for page in curr:
-            if page >= base + total:
+        for start, end in ranges:
+            if end <= base or start == end:
+                continue
+            if start >= base + total:
                 break
-            if page >= base:
-                base = (page + page_size + align_mask) & ~align_mask
+            base = (end + align_mask) & ~align_mask
 
         limit = self.get_address_limit()
         if limit is not None and addr < limit < base + total:
