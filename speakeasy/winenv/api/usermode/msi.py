@@ -10,8 +10,8 @@ if TYPE_CHECKING:
     from speakeasy.windows.win32 import Win32Emulator
 
 
-class Msi32(api.ApiHandler):
-    name = "msi32"
+class Msi(api.ApiHandler):
+    name = "msi"
     apihook = api.ApiHandler.apihook
     impdata = api.ApiHandler.impdata
 
