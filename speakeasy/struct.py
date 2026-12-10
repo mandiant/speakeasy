@@ -286,7 +286,12 @@ class EmuStruct(metaclass=CMeta):
             _type = type(
                 _type_name,
                 (self.__class__.FilteredStruct,),
-                {"_pack_": self.get_pack(), "_layout_": "ms", "_fields_": self.__fields__},
+                {
+                    "_pack_": self.get_pack(),
+                    "_layout_": "ms",
+                    "_fields_": self.__fields__,
+                    "_field_names_": frozenset(name for name, _ in self.__fields__),
+                },
             )
             EmuStruct.__types__[key] = _type
         return _type
@@ -301,17 +306,14 @@ class EmuStruct(metaclass=CMeta):
 
         A bytes value overwrites the start of an array field.
         """
-        struct = self.__struct__
-        if struct:
-            fields = struct._fields_
-            for fn, _ in fields:
-                if fn == name:
-                    if isinstance(value, bytes):
-                        barray = getattr(struct, fn)
-                        barray[: len(value)] = value
-                        return
-                    struct.__setattr__(fn, value)
-                    return
+        struct = object.__getattribute__(self, "__dict__").get("__struct__")
+        if struct is not None and name in struct._field_names_:
+            if isinstance(value, bytes):
+                barray = getattr(struct, name)
+                barray[: len(value)] = value
+                return
+            setattr(struct, name, value)
+            return
         super().__setattr__(name, value)
 
     def __getattribute__(self, name):
@@ -320,24 +322,16 @@ class EmuStruct(metaclass=CMeta):
 
         For a nested struct or an array of structs, return the EmuStruct or the list in ``__filtermap__``.
         """
-        try:
-            struct = super().__getattribute__("__struct__")
-            if struct:
-                fields = struct._fields_
-                for fn, _ in fields:
-                    if fn == name:
-                        val = struct.__getattribute__(name)
-                        tests = (EmuStruct.FilteredStruct, EmuUnion.FilteredStruct, ct.Array)
-                        if any([isinstance(val, t) for t in tests]):
-                            fm = super().__getattribute__("__filtermap__")
-                            filt_obj = fm.get(name)
-                            if filt_obj:
-                                return filt_obj
-
-                        return struct.__getattribute__(name)
-        except AttributeError:
-            pass
-        return super().__getattribute__(name)
+        attrs = object.__getattribute__(self, "__dict__")
+        struct = attrs.get("__struct__")
+        if struct is not None and name in struct._field_names_:
+            val = getattr(struct, name)
+            if isinstance(val, (EmuStruct.FilteredStruct, EmuUnion.FilteredStruct, ct.Array)):
+                filt_obj = attrs["__filtermap__"].get(name)
+                if filt_obj:
+                    return filt_obj
+            return val
+        return object.__getattribute__(self, name)
 
 
 class EmuUnion(EmuStruct, metaclass=CMeta):
