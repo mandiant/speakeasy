@@ -43,6 +43,32 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def get_edx_eax(emu: "WindowsEmulator") -> int:
+    return emu.reg_read(_arch.X86_REG_EDX) << 32 | emu.reg_read(_arch.X86_REG_EAX)
+
+
+def return_edx_eax(emu: "WindowsEmulator", value: int) -> int:
+    """Write the high half of the 64-bit value to EDX, and return the low half for EAX."""
+    value &= 0xFFFFFFFFFFFFFFFF
+    emu.reg_write(_arch.X86_REG_EDX, value >> 32)
+    return value & 0xFFFFFFFF
+
+
+def get_signed64(value: int) -> int:
+    return value - (1 << 64) if value >> 63 else value
+
+
+def get_int64_args(argv: list[int]) -> tuple[int, int]:
+    """Get the two 64-bit values that an x86 caller passes as four 32-bit stack slots."""
+    return argv[1] << 32 | argv[0], argv[3] << 32 | argv[2]
+
+
+def get_signed_quotient(a: int, b: int) -> int:
+    """Divide as C does: round toward zero."""
+    q = abs(a) // abs(b)
+    return -q if (a < 0) != (b < 0) else q
+
+
 class Ntoskrnl(api.ApiHandler):
     """
     Implements functions exported by the Windows kernel. Zw*/Nt* are folded together as the same
@@ -877,12 +903,124 @@ class Ntoskrnl(api.ApiHandler):
         The x86 compiler helper takes the value in EDX:EAX and the count in
         CL, and returns the result in EDX:EAX.
         """
-        a = emu.reg_read(_arch.X86_REG_EDX) << 32 | emu.reg_read(_arch.X86_REG_EAX)
-        b = emu.reg_read(_arch.X86_REG_ECX) & 0xFF
-        rv = 0xFFFFFFFFFFFFFFFF & a << b
+        return return_edx_eax(emu, get_edx_eax(emu) << (emu.reg_read(_arch.X86_REG_ECX) & 0xFF))
 
-        emu.reg_write(_arch.X86_REG_EDX, rv >> 32)
-        return rv & 0xFFFFFFFF
+    @apihook("_allshr", argc=0, conv=_arch.CALL_CONV_CDECL)
+    def _allshr(self, emu: "WindowsEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        LONGLONG _allshr(
+            LONGLONG a,
+            LONG b
+        );
+
+        The x86 compiler helper takes the value in EDX:EAX and the count in
+        CL, and returns the arithmetic shift in EDX:EAX.
+        """
+        return return_edx_eax(emu, get_signed64(get_edx_eax(emu)) >> (emu.reg_read(_arch.X86_REG_ECX) & 0xFF))
+
+    @apihook("_aullshr", argc=0, conv=_arch.CALL_CONV_CDECL)
+    def _aullshr(self, emu: "WindowsEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        ULONGLONG _aullshr(
+            ULONGLONG a,
+            LONG b
+        );
+
+        The x86 compiler helper takes the value in EDX:EAX and the count in
+        CL, and returns the logical shift in EDX:EAX.
+        """
+        return return_edx_eax(emu, get_edx_eax(emu) >> (emu.reg_read(_arch.X86_REG_ECX) & 0xFF))
+
+    @apihook("_allmul", argc=4, conv=_arch.CALL_CONV_STDCALL)
+    def _allmul(self, emu: "WindowsEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        LONGLONG _allmul(
+            LONGLONG a,
+            LONGLONG b
+        );
+
+        The x86 compiler helper returns the result in EDX:EAX.
+        """
+        a, b = get_int64_args(argv)
+        return return_edx_eax(emu, a * b)
+
+    @apihook("_alldiv", argc=4, conv=_arch.CALL_CONV_STDCALL)
+    def _alldiv(self, emu: "WindowsEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        LONGLONG _alldiv(
+            LONGLONG dividend,
+            LONGLONG divisor
+        );
+
+        The x86 compiler helper returns the result in EDX:EAX. A divisor of 0
+        ends the run with an internal error.
+        """
+        a, b = (get_signed64(v) for v in get_int64_args(argv))
+        return return_edx_eax(emu, get_signed_quotient(a, b))
+
+    @apihook("_allrem", argc=4, conv=_arch.CALL_CONV_STDCALL)
+    def _allrem(self, emu: "WindowsEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        LONGLONG _allrem(
+            LONGLONG dividend,
+            LONGLONG divisor
+        );
+
+        The x86 compiler helper returns the result in EDX:EAX. A divisor of 0
+        ends the run with an internal error.
+        """
+        a, b = (get_signed64(v) for v in get_int64_args(argv))
+        return return_edx_eax(emu, a - b * get_signed_quotient(a, b))
+
+    @apihook("_aulldiv", argc=4, conv=_arch.CALL_CONV_STDCALL)
+    def _aulldiv(self, emu: "WindowsEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        ULONGLONG _aulldiv(
+            ULONGLONG dividend,
+            ULONGLONG divisor
+        );
+
+        The x86 compiler helper returns the result in EDX:EAX. A divisor of 0
+        ends the run with an internal error.
+        """
+        a, b = get_int64_args(argv)
+        return return_edx_eax(emu, a // b)
+
+    @apihook("_aullrem", argc=4, conv=_arch.CALL_CONV_STDCALL)
+    def _aullrem(self, emu: "WindowsEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        ULONGLONG _aullrem(
+            ULONGLONG dividend,
+            ULONGLONG divisor
+        );
+
+        The x86 compiler helper returns the result in EDX:EAX. A divisor of 0
+        ends the run with an internal error.
+        """
+        a, b = get_int64_args(argv)
+        return return_edx_eax(emu, a % b)
+
+    @apihook("_chkstk", argc=0, conv=_arch.CALL_CONV_CDECL)
+    def _chkstk(self, emu: "WindowsEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        void _chkstk();
+
+        The x86 compiler helper takes the frame size in EAX, moves ESP down by
+        that size, and returns to the caller. The handler does not touch the
+        pages of the new frame.
+        """
+        ret = emu.pop_stack()
+        emu.set_stack_ptr((emu.get_stack_ptr() - emu.reg_read(_arch.X86_REG_EAX)) & 0xFFFFFFFF)
+        emu.set_pc(ret)
+
+    @apihook("_alloca_probe", argc=0, conv=_arch.CALL_CONV_CDECL)
+    def _alloca_probe(self, emu: "WindowsEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        void _alloca_probe();
+
+        The x86 compiler helper is the same function as _chkstk.
+        """
+        self._chkstk(emu, argv, ctx)
 
     @apihook("RtlMoveMemory", argc=3)
     def RtlMoveMemory(self, emu: "WindowsEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
