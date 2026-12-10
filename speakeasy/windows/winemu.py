@@ -53,6 +53,7 @@ from speakeasy.windows.api_image import ApiModuleLoader
 from speakeasy.windows.api_registry import ApiEntry, ApiRegistry, module_name, symbol_ref
 from speakeasy.windows.cryptman import CryptoManager
 from speakeasy.windows.driveman import DriveManager
+from speakeasy.windows.export_manifest import get_ordinal_name
 from speakeasy.windows.fileman import File, FileManager
 from speakeasy.windows.handles import (
     CURRENT_PROCESS_HANDLE,
@@ -2659,7 +2660,17 @@ class WindowsEmulator(BinaryEmulator):
         return hosts[0]
 
     def get_proc(self, mod_name, func_name):
-        """Get the address of func_name in the module that implements mod_name. Load the module if it is not loaded."""
+        """
+        Get the address of func_name in the module that implements mod_name. Load the module if it is not loaded.
+
+        When DLL_HOSTS maps mod_name to a different module, the two DLLs can have different ordinals. So for an
+        ordinal, get the name from the export manifest or the ordinal names of mod_name. If they do not name the
+        ordinal, use the name ``<mod_name>.ordinal_N``, which no export has.
+        """
+        dll = module_name(mod_name)
+        ordinal = symbol_ref(func_name)
+        if isinstance(ordinal, int) and winemu.normalize_dll_name(dll) != dll:
+            func_name = get_ordinal_name(dll, self._get_signature_arch(), ordinal) or f"{dll}.ordinal_{ordinal}"
         host = self.get_import_host(mod_name, func_name)
         module = self.get_mod_by_name(host)
         if module is None:

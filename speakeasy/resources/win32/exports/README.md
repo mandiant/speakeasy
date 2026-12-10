@@ -14,7 +14,9 @@ The files were extracted once with `pefile`, from every PE file in those directo
 
 `export_name` is the Name field of the export directory, for example `KERNEL32.dll`. Speakeasy writes it into the export directory of the synthetic module, because some code finds a module by this name.
 
-There are no files for the CRT modules other than `msvcrt` (`ucrtbase`, `vcruntime*`, `msvcp*`, `msvcr*`, `crtdll`) or for `wsock32`. Speakeasy maps those names to `msvcrt` and `ws2_32` before it looks for a manifest.
+There are no files for the CRT modules other than `msvcrt` (`ucrtbase`, `vcruntime*`, `msvcp*`, `msvcr*`, `crtdll`). Speakeasy maps those names to `msvcrt` before it looks for a manifest.
+
+Speakeasy also maps `wsock32` to `ws2_32` and `sspicli` to `secur32` before it looks for a manifest, so it does not build a module from their files. These DLLs number their exports differently from `ws2_32` and `secur32`. For an import by ordinal from `wsock32` or `sspicli`, speakeasy gets the name from the file of that DLL and looks up this name in `ws2_32` or `secur32`.
 
 There is no generator script. To add or correct a module, edit its file or write a new one with the same format:
 
