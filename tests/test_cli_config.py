@@ -1,8 +1,6 @@
 import argparse
 import json
 import re
-import subprocess
-import sys
 
 import pytest
 
@@ -14,6 +12,7 @@ from speakeasy.cli_config import (
 )
 from speakeasy.config import SpeakeasyConfig
 from tests.handler_harness import alloc, call, load_emu
+from tests.test_cli_runtime_flags import run_cli
 
 
 def get_cli_config(data: dict, argv: list[str]) -> SpeakeasyConfig:
@@ -100,29 +99,20 @@ def test_k_sets_runs_children():
 
 
 @pytest.mark.parametrize("flag", ["--emulate-children", "--all-entrypoints"])
-def test_the_cli_rejects_a_run_flag_that_is_not_a_config_path(tmp_path, flag):
+def test_the_cli_rejects_a_run_flag_that_is_not_a_config_path(tmp_path, capfd, flag):
     target = tmp_path / "sc.bin"
     target.write_bytes(b"\xc3")
 
-    result = subprocess.run(
-        [sys.executable, "-m", "speakeasy.cli", "-t", str(target), "--raw", "--arch", "x86", "--no-mp", flag],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+    result = run_cli(capfd, "-t", str(target), "--raw", "--arch", "x86", "--no-mp", flag)
 
     assert result.returncode == 2
     assert f"unrecognized arguments: {flag}" in result.stderr
 
 
-def test_dump_default_config_flag_outputs_valid_json():
-    result = subprocess.run(
-        [sys.executable, "-m", "speakeasy.cli", "--dump-default-config"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+def test_dump_default_config_flag_outputs_valid_json(capfd):
+    result = run_cli(capfd, "--dump-default-config")
+
+    assert result.returncode == 0
     SpeakeasyConfig.model_validate(json.loads(result.stdout))
 
 
