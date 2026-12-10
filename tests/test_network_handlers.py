@@ -452,6 +452,16 @@ def test_recv_peek_keeps_the_read_position(dll_emu: Speakeasy) -> None:
     assert dll_emu.mem_read(buf, 4) == stager[4:8]
 
 
+def test_recvfrom_fails_with_would_block_after_the_queued_data(dll_emu: Speakeasy) -> None:
+    start_process(dll_emu)
+    stager = (Path(speakeasy.__file__).parent / "resources" / "web" / "stager.bin").read_bytes()
+    s, _ = call(dll_emu, "ws2_32", "socket", [2, 2, 17])
+    buf = alloc(dll_emu, b"\x00" * (len(stager) + 0x10))
+    assert call(dll_emu, "ws2_32", "recvfrom", [s, buf, len(stager) + 0x10, 0, 0, 0])[0] == len(stager)
+    assert call(dll_emu, "ws2_32", "recvfrom", [s, buf, len(stager) + 0x10, 0, 0, 0])[0] == 0xFFFFFFFF
+    assert call(dll_emu, "ws2_32", "WSAGetLastError", [])[0] == 10035
+
+
 @pytest.mark.parametrize("level", [101, 102])
 def test_net_wksta_get_info_keeps_the_lanroot(dll_emu: Speakeasy, level: int) -> None:
     out = alloc(dll_emu, b"\x00" * 4)
