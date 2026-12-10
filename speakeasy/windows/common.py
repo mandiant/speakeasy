@@ -118,7 +118,7 @@ DLL_HOSTS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
         ("api-ms-win-crt", "api-ms-win-core-crt", "vcruntime", "ucrtbased", "ucrtbase", "msvcr", "msvcp", "crtdll"),
         ("msvcrt",),
     ),
-    (("winsock", "wsock32"), ("ws2_32",)),
+    (("wsock32",), ("wsock32", "ws2_32")),
     (("shfolder",), ("shell32",)),
     (("icmp",), ("iphlpapi",)),
     (
