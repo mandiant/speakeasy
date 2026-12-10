@@ -136,3 +136,32 @@ def test_x64_chkstk_keeps_rax_and_rsp(config: dict[str, Any]) -> None:
 
         assert se.get_report().runs[-1].error is None
         assert struct.unpack("<2Q", se.mem_read(out, 16)) == (0x3000, 0)
+
+
+@pytest.mark.parametrize(
+    ("dll", "name", "popped"),
+    [
+        ("msvcrt", "_memccpy", 0),
+        ("ntdll", "_memccpy", 0),
+        ("msvcrt", "??0exception@@QAE@ABQBD@Z", 16),
+        ("ntdll", "CsrGetProcessId", 16),
+    ],
+)
+def test_x86_stub_pops_arguments_only_for_stdcall(config: dict[str, Any], dll: str, name: str, popped: int) -> None:
+    config["apis"]["stubs"] = True
+    with Speakeasy(config=config) as se:
+        se.run_shellcode(se.load_shellcode(data=b"\xc3", arch="x86"))
+        code, out = se.mem_alloc(0x1000), se.mem_alloc(0x1000)
+
+        main = b"\x55\x89\xe5"  # push ebp; mov ebp, esp
+        main += guest_call(4, se.emu.get_proc(dll, name), 1, 2, 3, 4)
+        main += b"\x89\xe8\x29\xe0\xa3" + dword(out)  # [out] = ebp - esp
+        main += b"\xc9\xc3"  # leave; ret
+        se.mem_write(code, main)
+
+        se.call(code)
+
+        run = se.get_report().runs[-1]
+        assert run.error is None
+        assert [event.api_name for event in run.events if event.event == "api"] == [f"{dll}.{name}"]
+        assert se.mem_read(out, 4) == dword(16 - popped)

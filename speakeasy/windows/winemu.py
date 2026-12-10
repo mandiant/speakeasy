@@ -54,7 +54,7 @@ from speakeasy.windows.api_image import ApiModuleLoader
 from speakeasy.windows.api_registry import ApiEntry, ApiRegistry, module_name, symbol_ref
 from speakeasy.windows.cryptman import CryptoManager
 from speakeasy.windows.driveman import DriveManager
-from speakeasy.windows.export_manifest import get_ordinal_name
+from speakeasy.windows.export_manifest import get_export_names, get_ordinal_name
 from speakeasy.windows.fileman import File, FileManager
 from speakeasy.windows.handles import (
     CURRENT_PROCESS_HANDLE,
@@ -3670,14 +3670,29 @@ class WindowsEmulator(BinaryEmulator):
         if not self.is_run_complete:
             self.enable_deferred_work_hook()
 
+    def _get_stub_call_conv(self, dll: str, name: str) -> int:
+        if self.get_arch() != _arch.ARCH_X86 or winemu.THISCALL_MEMBER.match(name):
+            return _arch.CALL_CONV_STDCALL
+        if winemu.normalize_dll_name(dll) == "msvcrt":
+            return _arch.CALL_CONV_CDECL
+        if dll.lower() == "ntdll" and name in get_export_names("msvcrt", sigdb.ARCH_X86):
+            return _arch.CALL_CONV_CDECL
+        return _arch.CALL_CONV_STDCALL
+
     def _handle_api_stub(self, call: _ApiCallState) -> None:
         """
         Return 1 from an unknown API so that execution can continue.
 
-        The argument count and the calling convention are not known, so guess stdcall with four arguments.
+        The argument count and the calling convention are not known. The stub reads four arguments and guesses the
+        convention from the DLL name and the function name. On x86, a C runtime function is cdecl, so the caller
+        removes the arguments. A C runtime function is a function of msvcrt or of a DLL that msvcrt hosts, for
+        example ucrtbase or an api-ms-win-crt API set. It can also be an ntdll function that the x86 msvcrt also
+        exports, for example _memccpy. Other functions are stdcall, so the stub removes four arguments. A C++ member
+        function with an MSVC-decorated name is also stdcall here. Its real convention is thiscall, and the callee
+        removes the arguments, as for stdcall.
         """
         logger.warning("Stubbed unknown API %s with return 1", call.api_name)
-        conv = _arch.CALL_CONV_STDCALL
+        conv = self._get_stub_call_conv(call.dll, call.name)
         argc = 4
         argv = self.get_func_argv(conv, argc)
         call.frame.argc = argc

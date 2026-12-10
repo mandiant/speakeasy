@@ -111,7 +111,9 @@ Speakeasy checks the values of the config before the emulation starts. A value t
 
   "apis": {
     // If true, an API that has no handler and no entry in the signature database
-    // resolves to a stub. The stub takes 4 stdcall arguments and returns 1.
+    // resolves to a stub. The stub reads 4 arguments and returns 1. On x86, it is
+    // cdecl for a C runtime function and stdcall for other functions (see
+    // limitations.md).
     // An API with an entry in the signature database always uses that entry
     // (see api-handlers.md). If false, a call to an API that has no handler and no
     // entry ends the run with an unsupported_api error, so the report names the API.

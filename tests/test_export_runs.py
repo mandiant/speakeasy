@@ -4,8 +4,8 @@ import pefile
 import pytest
 
 from speakeasy import Speakeasy
+from speakeasy.windows.common import THISCALL_MEMBER
 from speakeasy.windows.loaders import ExportEntry
-from speakeasy.windows.win32 import THISCALL_MEMBER
 from speakeasy.windows.winemu import MAX_EXPORTS_TO_EMULATE, get_export_aliases
 
 TAEF_COMMON = "0e718f955bbb13241e50cd6be867f0bc9674d4ae38dbd71803718420d23b309a.dll.xz"
