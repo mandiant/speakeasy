@@ -19,8 +19,8 @@ from speakeasy.errors import ApiEmuError
 from speakeasy.memmgr import ALLOCATION_GRANULARITY
 from speakeasy.profiler_events import EventType
 from speakeasy.report import ErrorType, RunType
-from speakeasy.windows import objman
-from speakeasy.windows.guest_callbacks import get_first_unmapped
+from speakeasy.windows import objman, seh
+from speakeasy.windows.guest_callbacks import GeneratorHandler, get_first_unmapped
 from speakeasy.windows.loaders import get_prot_string
 from speakeasy.winenv.api import api
 from speakeasy.winenv.api.compare import ANSI_UPPER_TABLE, Fold, get_string_order
@@ -67,6 +67,19 @@ def get_signed_quotient(a: int, b: int) -> int:
     """Divide as C does: round toward zero."""
     q = abs(a) // abs(b)
     return -q if (a < 0) != (b < 0) else q
+
+
+def raise_divide_by_zero(emu: "WindowsEmulator") -> GeneratorHandler:
+    """
+    Raise STATUS_INTEGER_DIVIDE_BY_ZERO in the caller, as the DIV instruction in a division helper does.
+
+    Raises:
+        UnhandledException: if exception dispatch is off, or no guest handler takes the exception.
+    """
+    if not emu.config.exceptions.dispatch:
+        raise seh.UnhandledException(ddk.STATUS_INTEGER_DIVIDE_BY_ZERO, emu.get_ret_address())
+    dispatch_exception = emu.exception_dispatcher().dispatch_exception
+    return (yield from seh.raise_in_caller(emu, ddk.STATUS_INTEGER_DIVIDE_BY_ZERO, 0, (), dispatch_exception))
 
 
 class Ntoskrnl(api.ApiHandler):
@@ -953,9 +966,11 @@ class Ntoskrnl(api.ApiHandler):
         );
 
         The x86 compiler helper returns the result in EDX:EAX. A divisor of 0
-        ends the run with an internal error.
+        raises STATUS_INTEGER_DIVIDE_BY_ZERO in the caller.
         """
         a, b = (get_signed64(v) for v in get_int64_args(argv))
+        if not b:
+            return raise_divide_by_zero(emu)
         return return_edx_eax(emu, get_signed_quotient(a, b))
 
     @apihook("_allrem", argc=4, conv=_arch.CALL_CONV_STDCALL)
@@ -967,9 +982,11 @@ class Ntoskrnl(api.ApiHandler):
         );
 
         The x86 compiler helper returns the result in EDX:EAX. A divisor of 0
-        ends the run with an internal error.
+        raises STATUS_INTEGER_DIVIDE_BY_ZERO in the caller.
         """
         a, b = (get_signed64(v) for v in get_int64_args(argv))
+        if not b:
+            return raise_divide_by_zero(emu)
         return return_edx_eax(emu, a - b * get_signed_quotient(a, b))
 
     @apihook("_aulldiv", argc=4, conv=_arch.CALL_CONV_STDCALL)
@@ -981,9 +998,11 @@ class Ntoskrnl(api.ApiHandler):
         );
 
         The x86 compiler helper returns the result in EDX:EAX. A divisor of 0
-        ends the run with an internal error.
+        raises STATUS_INTEGER_DIVIDE_BY_ZERO in the caller.
         """
         a, b = get_int64_args(argv)
+        if not b:
+            return raise_divide_by_zero(emu)
         return return_edx_eax(emu, a // b)
 
     @apihook("_aullrem", argc=4, conv=_arch.CALL_CONV_STDCALL)
@@ -995,9 +1014,11 @@ class Ntoskrnl(api.ApiHandler):
         );
 
         The x86 compiler helper returns the result in EDX:EAX. A divisor of 0
-        ends the run with an internal error.
+        raises STATUS_INTEGER_DIVIDE_BY_ZERO in the caller.
         """
         a, b = get_int64_args(argv)
+        if not b:
+            return raise_divide_by_zero(emu)
         return return_edx_eax(emu, a % b)
 
     @apihook("_chkstk", argc=0, conv=_arch.CALL_CONV_CDECL)
