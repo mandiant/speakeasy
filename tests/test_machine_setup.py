@@ -43,7 +43,7 @@ def run_teb_reads(emulator, arch, offsets):
 def test_teb_and_peb_are_at_the_fixed_addresses(emulator, arch):
     offsets = (0x18, 0x30) if arch == "x86" else (0x30, 0x60)
     teb, peb = run_teb_reads(emulator, arch, offsets)
-    assert teb == winemu.TEB_ADDRESS
+    assert teb == (winemu.TEB_ADDRESS_X86 if arch == "x86" else winemu.TEB_ADDRESS_AMD64)
     assert peb == winemu.PEB_ADDRESS
 
 
@@ -128,7 +128,7 @@ def test_large_native_container_fits_below_the_teb(config, tmp_path):
         container = emu.container_image
         assert container is not None
         assert container.image_size == 0x1000000
-        assert container.base + container.image_size <= winemu.TEB_ADDRESS
+        assert container.base + container.image_size <= winemu.TEB_ADDRESS_X86
         se.run_shellcode(code)
         assert se.get_report().runs[0].error is None
     finally:

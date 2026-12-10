@@ -510,6 +510,10 @@ class NT_TIB(EmuStruct):
     Self: Annotated[int, Ptr]
 
 
+TLS_MINIMUM_AVAILABLE = 64
+TLS_EXPANSION_SLOTS = 1024
+
+
 class TEB(EmuStruct):
     NtTib: NT_TIB
     EnvironmentPointer: Annotated[int, Ptr]
@@ -525,6 +529,15 @@ class TEB(EmuStruct):
     UserReserved: Annotated[list[int], ct.c_uint32 * 5]
     WOW32Reserved: Annotated[int, Ptr]
     CurrentLocale: Annotated[int, ct.c_uint32]
+    Reserved: bytes
+    TlsSlots: list[int]
+
+    def __init__(self, ptr_size):
+        super().__init__(ptr_size)
+        self.add_fields(
+            Reserved=ct.c_uint8 * (0x1480 - 0x10C if ptr_size == 8 else 0xE10 - 0xC8),
+            TlsSlots=Ptr * TLS_MINIMUM_AVAILABLE,
+        )
 
 
 class PEB(EmuStruct):
