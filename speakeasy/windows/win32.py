@@ -70,7 +70,7 @@ class Win32Emulator(WindowsEmulator):
 
         The globals initialize with the machine, before a process exists, and all processes share one CRT image.
         """
-        for entry in tuple(self.api_registry.entries.values()):
+        for entry in tuple(self.api_registry.data_entries):
             if entry.initialized and entry.name in ("_acmdln", "_wcmdln"):
                 entry.initialized = False
                 self._initialize_api_data(entry)

@@ -586,9 +586,8 @@ class WindowsEmulator(BinaryEmulator):
         with self.allocations_from(winemu.MACHINE_BASE):
             self.init_machine_structures()
             self.is_machine_ready = True
-            for entry in tuple(self.api_registry.entries.values()):
-                if entry.export.kind == "data":
-                    self._initialize_api_data(entry)
+            for entry in tuple(self.api_registry.data_entries):
+                self._initialize_api_data(entry)
 
     @abstractmethod
     def init_machine_structures(self) -> None:
@@ -2239,9 +2238,8 @@ class WindowsEmulator(BinaryEmulator):
             self.mem_write(imp.iat_address, encoded)
             self.module_loader.import_bindings[imp.iat_address] = address
 
-        for entry in tuple(self.api_registry.entries.values()):
-            if entry.export.kind == "data":
-                self._initialize_api_data(entry)
+        for entry in tuple(self.api_registry.data_entries):
+            self._initialize_api_data(entry)
 
         if image.source in ("guest_pe", "guest_shellcode") and self.profiler and self.config.memory.strings:
             mod.loaded_data = bytes(self.mem_read(mod.base, mod.image_size))
