@@ -37,6 +37,8 @@ def has_handler(se: Speakeasy, dll: str, name: str) -> bool:
         ("sspicli", "GetUserNameExW"),
         ("wsock32", "connect"),
         ("kernelbase", "EncodePointer"),
+        ("msi", "MsiDatabaseMergeA"),
+        ("msi", "ordinal_29"),
         ("ntdll", "NtClose"),
         ("ntdll", "ZwClose"),
     ],
