@@ -193,6 +193,40 @@ def test_unhandled_interrupt_reports_the_interrupt_instruction(config, arch, dis
         assert (run.error.pc, run.error.address, run.error.instruction.strip()) == (start, start, instruction)
 
 
+def test_division_helper_reports_a_divide_error_at_the_call(config):
+    """With no handler, a divisor of 0 in _aulldiv ends the run with the error of a ``div`` by 0."""
+    with Speakeasy(config=config) as se:
+        se.run_shellcode(se.load_shellcode(data=b"\xc3", arch="x86"))
+        code = se.mem_alloc(0x1000)
+        divide = guest_call(4, get_api(se, "ntdll", "_aulldiv"), 5, 0, 0, 0)
+        se.mem_write(code, divide + RETURN_42)
+
+        se.call(code)
+
+        run = se.get_report().runs[-1]
+        assert run.error is not None
+        call_pc = code + len(divide) - 2  # call eax
+        assert (run.error.type, run.error.interrupt_num, run.error.pc) == ("unhandled_interrupt", 0, call_pc)
+
+
+def test_division_helper_in_a_system_thread_reports_a_divide_error(config, load_test_bin):
+    """Kernel mode sends no exception to guest handlers, the same as for a ``div`` by 0."""
+    with Speakeasy(config=config) as se:
+        se.load_module(data=load_test_bin("wdm_test_x86.sys.xz"))
+        code = se.mem_alloc(0x1000)
+        routine, handle = code + 0x400, code + 0x800
+        divide = guest_call(4, get_api(se, "ntoskrnl", "_aulldiv"), 5, 0, 0, 0)
+        se.mem_write(routine, divide + b"\xc2\x04\x00")  # ret 4
+        create = guest_call(4, get_api(se, "ntoskrnl", "PsCreateSystemThread"), handle, 0, 0, 0, 0, routine, 0)
+        se.mem_write(code, create + RETURN_42)
+
+        se.call(code)
+
+        thread_run = se.get_report().runs[-1]
+        assert thread_run.error is not None
+        assert (thread_run.error.type, thread_run.error.interrupt_num) == ("unhandled_interrupt", 0)
+
+
 def test_unhandled_int3_at_the_start_of_a_region(config):
     """Nothing is mapped before the region, so the emulator cannot read two bytes before pc."""
     config["exceptions"]["dispatch"] = False
