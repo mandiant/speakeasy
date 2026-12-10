@@ -277,6 +277,16 @@ def test_fseeki64_and_file_positions_move_the_stream(request: pytest.FixtureRequ
     assert call(se, "ucrtbase", "_fseeki64", seek_args(se, 0x1234, 0, 0))[0] == -1
 
 
+def test_rewind_reads_the_stream_again_from_the_start(dll_emu: Speakeasy) -> None:
+    stream = open_stream(dll_emu, b"abcdef")
+    assert call(dll_emu, "msvcrt", "fseek", [stream, 0, 2])[0] == 0
+    assert call(dll_emu, "msvcrt", "ftell", [stream])[0] == 6
+    call(dll_emu, "msvcrt", "rewind", [stream])
+    buf = alloc(dll_emu, b"\x00" * 4)
+    assert call(dll_emu, "msvcrt", "fread", [buf, 1, 4, stream])[0] == 4
+    assert dll_emu.mem_read(buf, 4) == b"abcd"
+
+
 def test_ungetc_pushes_back_the_character_that_was_read(dll_emu: Speakeasy) -> None:
     stream = open_stream(dll_emu, b"abc")
     call(dll_emu, "msvcrt", "fseek", [stream, 0, 0])

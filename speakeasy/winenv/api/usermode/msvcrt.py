@@ -7648,6 +7648,20 @@ class Msvcrt(api.ApiHandler):
         offset -= (offset & (1 << 63)) << 1
         return self.seek_stream(stream, offset, origin)
 
+    @apihook("rewind", argc=1, conv=e_arch.CALL_CONV_CDECL)
+    def rewind(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        void rewind(
+            FILE *stream
+        );
+
+        Speakeasy does not keep the error and end-of-file indicators of a stream, so rewind only moves the
+        file pointer to the start.
+        """
+        (stream,) = argv
+        ctx.args[0].display = hex(self.file_streams.get(stream) or 0)
+        self.seek_stream(stream, 0, io.SEEK_SET)
+
     def seek_stream(self, stream, offset, origin):
         """Move the file pointer of a stream from fopen. Return 0, or -1 on failure."""
         fobj = self.get_stream_file(stream)
