@@ -1,4 +1,3 @@
-import json
 import os
 import socket
 import struct
@@ -7,14 +6,16 @@ import sys
 import textwrap
 import threading
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 
 import capstone
+import pefile
 import pytest
 
 from speakeasy import Speakeasy
+from speakeasy.report import RunReport
 from tests.guest_harness import get_api, guest_call
 from tests.pe_builder import build_pe
 
@@ -149,68 +150,6 @@ def _find_free_port() -> int:
         return port
 
 
-_PAUSE_SERVER_SCRIPT = textwrap.dedent("""\
-    import json
-    import sys
-
-    from speakeasy import Speakeasy
-
-    port = int(sys.argv[1])
-    config_path = sys.argv[2]
-    with open(config_path) as f:
-        cfg = json.load(f)
-
-    se = Speakeasy(config=cfg, gdb_port=port)
-    address = se.load_shellcode(data=b"\\xeb\\xfe", arch="x86")
-    se.run_shellcode(address)
-    se.shutdown()
-""")
-
-
-_FAULT_SERVER_SCRIPT = textwrap.dedent("""\
-    import json
-    import sys
-
-    from speakeasy import Speakeasy
-
-    port = int(sys.argv[1])
-    config_path = sys.argv[2]
-    with open(config_path) as f:
-        cfg = json.load(f)
-
-    se = Speakeasy(config=cfg, gdb_port=port)
-    address = se.load_shellcode(data=b"\\x90\\xc3", arch="x86")
-
-    def fail_start(*args, **kwargs):
-        raise RuntimeError("forced execution failure")
-
-    se.emu.emu_eng.start = fail_start
-    se.run_shellcode(address)
-    se.shutdown()
-""")
-
-
-_MEMORY_FAULT_SERVER_SCRIPT = textwrap.dedent("""\
-    import json
-    import sys
-
-    from speakeasy import Speakeasy
-
-    port = int(sys.argv[1])
-    config_path = sys.argv[2]
-    shellcode = bytes.fromhex(sys.argv[3])
-    arch = sys.argv[4]
-    with open(config_path) as f:
-        cfg = json.load(f)
-
-    se = Speakeasy(config=cfg, gdb_port=port)
-    address = se.load_shellcode(data=shellcode, arch=arch)
-    print(hex(address), flush=True)
-    se.run_shellcode(address)
-    se.shutdown()
-""")
-
-
 _EXIT_SERVER_SCRIPT = textwrap.dedent("""\
     import json
     import sys
@@ -229,181 +168,6 @@ _EXIT_SERVER_SCRIPT = textwrap.dedent("""\
 """)
 
 
-_EXIT_PROCESS_SERVER_SCRIPT = textwrap.dedent("""\
-    import json
-    import struct
-    import sys
-
-    from speakeasy import Speakeasy
-
-    port = int(sys.argv[1])
-    config_path = sys.argv[2]
-    with open(config_path) as f:
-        cfg = json.load(f)
-
-    se = Speakeasy(config=cfg, gdb_port=port)
-    # push 0; mov eax, ExitProcess; call eax; jmp $
-    address = se.load_shellcode(data=b"\\x6a\\x00\\xb8\\x00\\x00\\x00\\x00\\xff\\xd0\\xeb\\xfe", arch="x86")
-    exit_process = se.emu.get_proc("kernel32", "ExitProcess")
-    se.mem_write(address + 3, struct.pack("<I", exit_process))
-    se.run_shellcode(address)
-    se.shutdown()
-""")
-
-
-_LIBRARY_LOAD_SERVER_SCRIPT = textwrap.dedent("""\
-    import json
-    import sys
-
-    from speakeasy import Speakeasy
-
-    port = int(sys.argv[1])
-    config_path = sys.argv[2]
-    with open(config_path) as f:
-        cfg = json.load(f)
-
-    se = Speakeasy(config=cfg, gdb_port=port)
-    address = se.load_shellcode(data=b"\\x90\\xeb\\xfe", arch="x86")
-
-    loaded = []
-
-    def load_once(*args, **kwargs):
-        if not loaded:
-            loaded.append(True)
-            se.emu.load_module_by_name("gdbtestlib")
-
-    se.emu.add_code_hook(cb=load_once)
-    se.run_shellcode(address)
-    se.shutdown()
-""")
-
-
-_WATCHPOINT_SERVER_SCRIPT = textwrap.dedent("""\
-    import json
-    import struct
-    import sys
-
-    from speakeasy import Speakeasy
-
-    port = int(sys.argv[1])
-    config_path = sys.argv[2]
-    with open(config_path) as f:
-        cfg = json.load(f)
-
-    se = Speakeasy(config=cfg, gdb_port=port)
-    address = se.load_shellcode(data=b"\\x90" * 12, arch="x86")
-    scratch = se.mem_alloc(0x1000)
-    se.mem_write(scratch, b"\\0" * 4)
-    # inc dword [scratch]; mov eax, 42; ret
-    code = b"\\xff\\x05" + struct.pack("<I", scratch) + b"\\xb8\\x2a\\x00\\x00\\x00\\xc3"
-    se.mem_write(address, code)
-    print(hex(address), hex(scratch), flush=True)
-    se.run_shellcode(address)
-    se.shutdown()
-""")
-
-
-_SHELLCODE_RESULT_SERVER_SCRIPT = textwrap.dedent("""\
-    import json
-    import struct
-    import sys
-
-    from speakeasy import Speakeasy
-
-    port = int(sys.argv[1])
-    config_path = sys.argv[2]
-    code = bytes.fromhex(sys.argv[3])
-    with open(config_path) as f:
-        cfg = json.load(f)
-
-    se = Speakeasy(config=cfg, gdb_port=port)
-    address = se.load_shellcode(data=b"\\x90" * 0x100, arch="x86")
-    scratch = se.mem_alloc(0x1000)
-    # The shellcode refers to these addresses through placeholder immediates.
-    for marker, value in ((0x11111111, address + 0x40), (0x22222222, scratch)):
-        code = code.replace(struct.pack("<I", marker), struct.pack("<I", value))
-    se.mem_write(address, code)
-    print(hex(address), hex(scratch), flush=True)
-    se.run_shellcode(address)
-    run = se.get_report().runs[0]
-    print(json.dumps({
-        "error": run.error.type if run.error else None,
-        "pc": run.error.pc if run.error else None,
-        "events": len(run.events),
-    }), flush=True)
-    se.shutdown()
-""")
-
-
-_MODULE_RESULT_SERVER_SCRIPT = textwrap.dedent("""\
-    import json
-    import lzma
-    import sys
-
-    import pefile
-
-    from speakeasy import Speakeasy
-
-    port = int(sys.argv[1])
-    config_path = sys.argv[2]
-    bin_path = sys.argv[3]
-    entry_code = bytes.fromhex(sys.argv[4])
-    with open(config_path) as f:
-        cfg = json.load(f)
-    with lzma.open(bin_path) as f:
-        data = f.read()
-
-    se = Speakeasy(config=cfg, gdb_port=port)
-    module = se.load_module(data=data)
-    if entry_code:
-        se.mem_write(module.base + module.ep, entry_code)
-    exports = [module.base + export.address for export in pefile.PE(data=data).DIRECTORY_ENTRY_EXPORT.symbols]
-    if sys.argv[5:] == ["export_fault"]:
-        se.mem_write(exports[0], bytes.fromhex("a100000000"))  # mov eax, [0]
-        se.mem_write(exports[1], b"\\xe9" + (exports[0] - exports[1] - 5).to_bytes(4, "little", signed=True))
-    print(json.dumps(exports), flush=True)
-    se.run_module(module)
-    print(json.dumps([run.error.type if run.error else None for run in se.get_report().runs]), flush=True)
-    se.shutdown()
-""")
-
-
-_SERVER_SCRIPT = textwrap.dedent("""\
-    import json
-    import lzma
-    import sys
-
-    from speakeasy import Speakeasy
-
-    port = int(sys.argv[1])
-    config_path = sys.argv[2]
-    bin_path = sys.argv[3]
-    host = sys.argv[4]
-
-    with open(config_path) as f:
-        cfg = json.load(f)
-    with lzma.open(bin_path) as f:
-        data = f.read()
-
-    se = Speakeasy(config=cfg, gdb_port=port, gdb_host=host)
-    module = se.load_module(data=data)
-    se.run_module(module)
-    se.shutdown()
-""")
-
-
-def _start_module_server(filename: str, host: str = "127.0.0.1") -> tuple[int, subprocess.Popen]:
-    port = _find_free_port()
-    config_path = os.path.join(TESTS_DIR, "test.json")
-    bin_path = os.path.join(TESTS_DIR, "bins", filename)
-    proc = subprocess.Popen(
-        [sys.executable, "-c", _SERVER_SCRIPT, str(port), config_path, bin_path, host],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    return port, proc
-
-
 def _stop_server(proc: subprocess.Popen):
     if proc.poll() is None:
         proc.terminate()
@@ -416,19 +180,87 @@ def _stop_server(proc: subprocess.Popen):
         proc.wait(timeout=5)
 
 
-@pytest.fixture
-def gdb_emulator():
-    """Start a 32-bit target with GDB enabled in an isolated subprocess."""
-    port, proc = _start_module_server("dll_test_x86.dll.xz")
-    yield port
-    _stop_server(proc)
+@dataclass
+class GdbTarget:
+    """An emulation that runs in a thread of the test process and waits for a GDB client on ``port``."""
+
+    se: Speakeasy
+    port: int
+    exit_event: threading.Event
+    thread: threading.Thread
+    errors: list[BaseException]
+
+    @classmethod
+    @contextmanager
+    def start(cls, se: Speakeasy, run: Callable[[], object]) -> Iterator["GdbTarget"]:
+        """Call ``run`` in a thread, and at exit end the emulation if it still runs."""
+        assert se.gdb_port is not None and isinstance(se.exit_event, threading.Event)
+        errors: list[BaseException] = []
+
+        def run_and_keep_error():
+            try:
+                run()
+            except BaseException as err:
+                errors.append(err)
+
+        thread = threading.Thread(target=run_and_keep_error, name="gdb-target", daemon=True)
+        target = cls(se, se.gdb_port, se.exit_event, thread, errors)
+        thread.start()
+        try:
+            yield target
+        finally:
+            target._end()
+
+    def wait(self) -> list[RunReport]:
+        """Wait until the emulation ends by itself, and return the runs of its report."""
+        self.thread.join(timeout=20)
+        assert not self.thread.is_alive(), "the emulation did not end"
+        if self.errors:
+            raise self.errors[0]
+        return self.se.get_report().runs
+
+    def _end(self) -> None:
+        # A run that a test leaves can loop until the time limit, or wait for a client that does not come.
+        self.exit_event.set()
+        deadline = time.monotonic() + 20
+        while self.thread.is_alive():
+            assert time.monotonic() < deadline, "the emulation did not end"
+            with suppress(OSError):
+                socket.create_connection(("127.0.0.1", self.port), timeout=0.1).close()
+            self.se.emu.emu_eng.stop()
+            self.thread.join(0.05)
+
+
+def _new_debuggee(config: dict) -> Speakeasy:
+    return Speakeasy(config=config, gdb_port=_find_free_port(), exit_event=threading.Event())
+
+
+@contextmanager
+def _shellcode_target(config: dict, code: bytes, arch: str = "x86") -> Iterator[tuple[GdbTarget, int]]:
+    with _new_debuggee(config) as se:
+        address = se.load_shellcode(data=code, arch=arch)
+        with GdbTarget.start(se, lambda: se.run_shellcode(address)) as target:
+            yield target, address
+
+
+@contextmanager
+def _module_target(config: dict, data: bytes) -> Iterator[GdbTarget]:
+    with _new_debuggee(config) as se:
+        module = se.load_module(data=data)
+        with GdbTarget.start(se, lambda: se.run_module(module)) as target:
+            yield target
 
 
 @pytest.fixture
-def gdb_x64_emulator():
-    port, proc = _start_module_server("dll_test_x64.dll.xz")
-    yield port
-    _stop_server(proc)
+def gdb_emulator(config, load_test_bin):
+    with _module_target(config, load_test_bin("dll_test_x86.dll.xz")) as target:
+        yield target.port
+
+
+@pytest.fixture
+def gdb_x64_emulator(config, load_test_bin):
+    with _module_target(config, load_test_bin("dll_test_x64.dll.xz")) as target:
+        yield target.port
 
 
 def test_gdb_ida_process_metadata(gdb_emulator):
@@ -462,45 +294,29 @@ def test_gdb_ida_process_metadata(gdb_emulator):
 
 
 @pytest.fixture
-def gdb_pause_emulator():
-    port = _find_free_port()
-    config_path = os.path.join(TESTS_DIR, "test.json")
-    proc = subprocess.Popen(
-        [sys.executable, "-c", _PAUSE_SERVER_SCRIPT, str(port), config_path],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    yield port
-    _stop_server(proc)
+def gdb_pause_emulator(config):
+    with _shellcode_target(config, b"\xeb\xfe") as (target, _):  # jmp $
+        yield target.port
 
 
 @pytest.fixture
-def gdb_fault_emulator():
-    port = _find_free_port()
-    config_path = os.path.join(TESTS_DIR, "test.json")
-    proc = subprocess.Popen(
-        [sys.executable, "-c", _FAULT_SERVER_SCRIPT, str(port), config_path],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    yield port, proc
-    _stop_server(proc)
+def gdb_fault_emulator(config):
+    with _new_debuggee(config) as se:
+        address = se.load_shellcode(data=b"\x90\xc3", arch="x86")
+
+        def fail_start(*args, **kwargs):
+            raise RuntimeError("forced execution failure")
+
+        se.emu.emu_eng.start = fail_start
+        with GdbTarget.start(se, lambda: se.run_shellcode(address)) as target:
+            yield target.port, target
 
 
 @pytest.fixture
-def gdb_memory_fault_emulator(request):
-    port = _find_free_port()
-    config_path = os.path.join(TESTS_DIR, "test.json")
+def gdb_memory_fault_emulator(request, config):
     shellcode, _, arch = request.param.partition(":")
-    proc = subprocess.Popen(
-        [sys.executable, "-c", _MEMORY_FAULT_SERVER_SCRIPT, str(port), config_path, shellcode, arch or "x86"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    assert proc.stdout is not None
-    address = int(proc.stdout.readline(), 16)
-    yield port, proc, address
-    _stop_server(proc)
+    with _shellcode_target(config, bytes.fromhex(shellcode), arch or "x86") as (target, address):
+        yield target.port, target, address
 
 
 @pytest.fixture
@@ -517,104 +333,97 @@ def gdb_exit_emulator():
 
 
 @pytest.fixture
-def gdb_exit_process_emulator():
-    port = _find_free_port()
-    config_path = os.path.join(TESTS_DIR, "test.json")
-    proc = subprocess.Popen(
-        [sys.executable, "-c", _EXIT_PROCESS_SERVER_SCRIPT, str(port), config_path],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    yield port, proc
-    _stop_server(proc)
+def gdb_exit_process_emulator(config):
+    with _new_debuggee(config) as se:
+        # push 0; mov eax, ExitProcess; call eax; jmp $
+        address = se.load_shellcode(data=b"\x6a\x00\xb8\x00\x00\x00\x00\xff\xd0\xeb\xfe", arch="x86")
+        se.mem_write(address + 3, struct.pack("<I", se.emu.get_proc("kernel32", "ExitProcess")))
+        with GdbTarget.start(se, lambda: se.run_shellcode(address)) as target:
+            yield target.port, target
 
 
 @pytest.fixture
-def gdb_library_load_emulator():
-    port = _find_free_port()
-    config_path = os.path.join(TESTS_DIR, "test.json")
-    proc = subprocess.Popen(
-        [sys.executable, "-c", _LIBRARY_LOAD_SERVER_SCRIPT, str(port), config_path],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    yield port
-    _stop_server(proc)
+def gdb_library_load_emulator(config):
+    with _new_debuggee(config) as se:
+        address = se.load_shellcode(data=b"\x90\xeb\xfe", arch="x86")
+        loaded = []
+
+        def load_once(*args, **kwargs):
+            if not loaded:
+                loaded.append(True)
+                se.emu.load_module_by_name("gdbtestlib")
+
+        se.emu.add_code_hook(cb=load_once)
+        with GdbTarget.start(se, lambda: se.run_shellcode(address)) as target:
+            yield target.port
 
 
 @pytest.fixture
-def gdb_watchpoint_emulator():
-    port = _find_free_port()
-    config_path = os.path.join(TESTS_DIR, "test.json")
-    proc = subprocess.Popen(
-        [sys.executable, "-c", _WATCHPOINT_SERVER_SCRIPT, str(port), config_path],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    assert proc.stdout is not None
-    address, scratch = (int(value, 16) for value in proc.stdout.readline().split())
-    yield port, proc, address, scratch
-    _stop_server(proc)
+def gdb_watchpoint_emulator(config):
+    with _new_debuggee(config) as se:
+        address = se.load_shellcode(data=b"\x90" * 12, arch="x86")
+        scratch = se.mem_alloc(0x1000)
+        se.mem_write(scratch, b"\0" * 4)
+        # inc dword [scratch]; mov eax, 42; ret
+        se.mem_write(address, b"\xff\x05" + struct.pack("<I", scratch) + b"\xb8\x2a\x00\x00\x00\xc3")
+        with GdbTarget.start(se, lambda: se.run_shellcode(address)) as target:
+            yield target.port, target, address, scratch
 
 
-def _start_shellcode_server(code: str) -> tuple[int, subprocess.Popen, int, int]:
-    port = _find_free_port()
-    config_path = os.path.join(TESTS_DIR, "test.json")
-    proc = subprocess.Popen(
-        [sys.executable, "-c", _SHELLCODE_RESULT_SERVER_SCRIPT, str(port), config_path, code],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    assert proc.stdout is not None
-    address, scratch = (int(value, 16) for value in proc.stdout.readline().split())
-    return port, proc, address, scratch
-
-
-@pytest.fixture
-def gdb_shellcode_emulator(request):
-    port, proc, address, scratch = _start_shellcode_server(request.param)
-    yield port, proc, address, scratch
-    _stop_server(proc)
+@contextmanager
+def _scratch_shellcode_target(config: dict, code: str) -> Iterator[tuple[GdbTarget, int, int]]:
+    """Run code with its placeholder immediates 0x11111111 and 0x22222222 replaced by address + 0x40 and scratch."""
+    with _new_debuggee(config) as se:
+        address = se.load_shellcode(data=b"\x90" * 0x100, arch="x86")
+        scratch = se.mem_alloc(0x1000)
+        data = bytes.fromhex(code)
+        for marker, value in ((0x11111111, address + 0x40), (0x22222222, scratch)):
+            data = data.replace(struct.pack("<I", marker), struct.pack("<I", value))
+        se.mem_write(address, data)
+        with GdbTarget.start(se, lambda: se.run_shellcode(address)) as target:
+            yield target, address, scratch
 
 
 @pytest.fixture
-def gdb_module_result_emulator(request):
+def gdb_shellcode_emulator(request, config):
+    with _scratch_shellcode_target(config, request.param) as (target, address, scratch):
+        yield target.port, target, address, scratch
+
+
+@contextmanager
+def _dll_test_target(
+    config: dict, data: bytes, entry_code: bytes, export_fault: bool
+) -> Iterator[tuple[GdbTarget, list[int]]]:
+    with _new_debuggee(config) as se:
+        module = se.load_module(data=data)
+        if entry_code:
+            se.mem_write(module.base + module.ep, entry_code)
+        exports = [module.base + export.address for export in pefile.PE(data=data).DIRECTORY_ENTRY_EXPORT.symbols]
+        if export_fault:
+            se.mem_write(exports[0], bytes.fromhex("a100000000"))  # mov eax, [0]
+            se.mem_write(exports[1], b"\xe9" + (exports[0] - exports[1] - 5).to_bytes(4, "little", signed=True))
+        with GdbTarget.start(se, lambda: se.run_module(module)) as target:
+            yield target, exports
+
+
+@pytest.fixture
+def gdb_module_result_emulator(request, config, load_test_bin):
     """Start dll_test_x86 with its entry point code replaced by request.param, if any."""
-    port = _find_free_port()
-    config_path = os.path.join(TESTS_DIR, "test.json")
-    bin_path = os.path.join(TESTS_DIR, "bins", "dll_test_x86.dll.xz")
-    proc = subprocess.Popen(
-        [sys.executable, "-c", _MODULE_RESULT_SERVER_SCRIPT, str(port), config_path, bin_path, request.param],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    assert proc.stdout is not None
-    exports = json.loads(proc.stdout.readline())
-    yield port, proc, exports
-    _stop_server(proc)
+    data = load_test_bin("dll_test_x86.dll.xz")
+    with _dll_test_target(config, data, bytes.fromhex(request.param), export_fault=False) as (target, exports):
+        yield target.port, target, exports
 
 
 @pytest.fixture
-def gdb_export_fault_emulator():
+def gdb_export_fault_emulator(config, load_test_bin):
     """Start dll_test_x86 with a fault on the first export and a jump to it from the second."""
-    port = _find_free_port()
-    config_path = os.path.join(TESTS_DIR, "test.json")
-    bin_path = os.path.join(TESTS_DIR, "bins", "dll_test_x86.dll.xz")
-    proc = subprocess.Popen(
-        [sys.executable, "-c", _MODULE_RESULT_SERVER_SCRIPT, str(port), config_path, bin_path, "", "export_fault"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    assert proc.stdout is not None
-    exports = json.loads(proc.stdout.readline())
-    yield port, proc, exports
-    _stop_server(proc)
+    data = load_test_bin("dll_test_x86.dll.xz")
+    with _dll_test_target(config, data, b"", export_fault=True) as (target, exports):
+        yield target.port, target, exports
 
 
-def _read_server_result(proc: subprocess.Popen):
-    stdout, stderr = proc.communicate(timeout=20)
-    assert proc.returncode == 0, stderr.decode(errors="replace")
-    return json.loads(stdout.decode().splitlines()[-1])
+def _get_error_types(runs: list[RunReport]) -> list[str | None]:
+    return [run.error.type if run.error else None for run in runs]
 
 
 def test_gdb_breakpoint_stop_keeps_session_alive(gdb_emulator):
@@ -714,14 +523,14 @@ def test_gdb_kill_replies_with_an_exit_before_it_closes(gdb_pause_emulator):
 
 
 def test_gdb_reports_target_fault_and_nonzero_termination(gdb_fault_emulator):
-    port, proc = gdb_fault_emulator
+    port, target = gdb_fault_emulator
     client = GdbRspClient(port)
     try:
         client.query_halt_reason()
         assert client.continue_().startswith("T0b")
         assert client.read_x86_registers().eip != 0
         assert client.continue_() == "X0b"
-        assert proc.wait(timeout=10) == 0
+        target.wait()
     finally:
         client.close()
 
@@ -736,7 +545,7 @@ def test_gdb_reports_target_fault_and_nonzero_termination(gdb_fault_emulator):
     indirect=["gdb_memory_fault_emulator"],
 )
 def test_gdb_stops_at_handled_memory_fault(gdb_memory_fault_emulator, fault_offset):
-    port, proc, address = gdb_memory_fault_emulator
+    port, target, address = gdb_memory_fault_emulator
     client = GdbRspClient(port)
     try:
         client.query_halt_reason()
@@ -744,26 +553,26 @@ def test_gdb_stops_at_handled_memory_fault(gdb_memory_fault_emulator, fault_offs
         expected_pc = 0x10 if fault_offset is None else address + fault_offset
         assert client.read_x86_registers().eip == expected_pc
         assert client.continue_() == "X0b"
-        assert proc.wait(timeout=10) == 0
+        target.wait()
     finally:
         client.close()
 
 
 @pytest.mark.parametrize("gdb_memory_fault_emulator", ["cc:amd64"], indirect=True)  # int3
 def test_gdb_stops_at_unhandled_x64_cpu_exception(gdb_memory_fault_emulator):
-    port, proc, address = gdb_memory_fault_emulator
+    port, target, address = gdb_memory_fault_emulator
     client = GdbRspClient(port)
     try:
         client.query_halt_reason()
         assert client.continue_().startswith("T0b")
         assert client.continue_() == "X0b"
-        assert proc.wait(timeout=10) == 0
+        target.wait()
     finally:
         client.close()
 
 
 def test_gdb_reports_clean_exit(gdb_exit_emulator):
-    port, proc = gdb_exit_emulator
+    port, target = gdb_exit_emulator
     client = GdbRspClient(port)
     try:
         client.query_halt_reason()
@@ -771,13 +580,13 @@ def test_gdb_reports_clean_exit(gdb_exit_emulator):
         assert stop.startswith("T05")
         assert client.read_memory(client.read_x86_registers().esp, 4)
         assert client.continue_() == "W00"
-        assert proc.wait(timeout=10) == 0
+        target.wait()
     finally:
         client.close()
 
 
 def test_gdb_stops_after_exit_process_before_exit_reply(gdb_exit_process_emulator):
-    port, proc = gdb_exit_process_emulator
+    port, target = gdb_exit_process_emulator
     client = GdbRspClient(port)
     try:
         client.query_halt_reason()
@@ -795,7 +604,7 @@ def test_gdb_stops_after_exit_process_before_exit_reply(gdb_exit_process_emulato
         assert client.read_memory(start, 2) == "6a00"
 
         assert client.continue_() == "W00"
-        assert proc.wait(timeout=10) == 0
+        target.wait()
     finally:
         client.close()
 
@@ -845,7 +654,7 @@ def test_gdb_hardware_breakpoint_large_range(gdb_emulator):
 
 @pytest.mark.parametrize("resume", ["continue", "step"])
 def test_gdb_write_watchpoint_resume_does_not_repeat_guest_side_effect(gdb_watchpoint_emulator, resume):
-    port, proc, address, scratch = gdb_watchpoint_emulator
+    port, target, address, scratch = gdb_watchpoint_emulator
     client = GdbRspClient(port)
     try:
         client.query_halt_reason()
@@ -869,7 +678,7 @@ def test_gdb_write_watchpoint_resume_does_not_repeat_guest_side_effect(gdb_watch
         assert client.continue_().startswith("T05")
         assert client.read_memory(scratch, 4) == "01000000"
         assert client.continue_() == "W00"
-        assert proc.wait(timeout=10) == 0
+        target.wait()
     finally:
         client.close()
 
@@ -878,13 +687,13 @@ def test_gdb_write_watchpoint_resume_does_not_repeat_guest_side_effect(gdb_watch
     "gdb_shellcode_emulator", ["b900001000e2fec3"], indirect=True
 )  # mov ecx, 0x100000; loop $; ret
 def test_gdb_client_disconnect_while_running_detaches(gdb_shellcode_emulator):
-    port, proc, address, _ = gdb_shellcode_emulator
+    port, target, address, _ = gdb_shellcode_emulator
     client = GdbRspClient(port)
     client.query_halt_reason()
     assert client.query(f"Z0,{address + 7:x},1") == "OK"
     client.send_no_wait("c")
     client.close()
-    assert _read_server_result(proc)["error"] is None
+    assert _get_error_types(target.wait()) == [None]
 
 
 @pytest.mark.parametrize("gdb_shellcode_emulator", ["b82a00000090c3"], indirect=True)  # mov eax, 42; nop; ret
@@ -892,7 +701,7 @@ def test_gdb_client_disconnect_while_running_detaches(gdb_shellcode_emulator):
 def test_gdb_breakpoint_of_kind_zero_stops_at_one_instruction(gdb_shellcode_emulator, bp_type):
     # IDA sends kind 0 for a breakpoint that a script adds with size 0, for example
     # add_bpt(ea, 0, BPT_EXEC).
-    port, proc, address, _ = gdb_shellcode_emulator
+    port, target, address, _ = gdb_shellcode_emulator
     client = GdbRspClient(port)
     try:
         client.query_halt_reason()
@@ -904,7 +713,7 @@ def test_gdb_breakpoint_of_kind_zero_stops_at_one_instruction(gdb_shellcode_emul
         assert client.query(f"z{bp_type},{nop:x},0") == "OK"
         assert client.continue_().startswith("T05")
         assert client.continue_() == "W00"
-        assert proc.wait(timeout=10) == 0
+        target.wait()
     finally:
         client.close()
 
@@ -925,7 +734,7 @@ def _seh_declines(fault: str) -> str:
     indirect=["gdb_shellcode_emulator"],
 )
 def test_gdb_fault_after_declining_seh_handler_stops_at_fault_once(gdb_shellcode_emulator, fault_offset):
-    port, proc, address, _ = gdb_shellcode_emulator
+    port, target, address, _ = gdb_shellcode_emulator
     client = GdbRspClient(port)
     try:
         client.query_halt_reason()
@@ -934,14 +743,14 @@ def test_gdb_fault_after_declining_seh_handler_stops_at_fault_once(gdb_shellcode
         assert client.continue_() == "X0b"
     finally:
         client.close()
-    result = _read_server_result(proc)
-    assert result["pc"] == address + fault_offset
-    assert result["events"] == 1
+    (run,) = target.wait()
+    assert run.error is not None and run.error.pc == address + fault_offset
+    assert len(run.events) == 1
 
 
 @pytest.mark.parametrize("gdb_module_result_emulator", [""], indirect=True)
 def test_gdb_breakpoint_on_later_run_start_hits(gdb_module_result_emulator):
-    port, proc, exports = gdb_module_result_emulator
+    port, target, exports = gdb_module_result_emulator
     client = GdbRspClient(port)
     try:
         client.query_halt_reason()
@@ -955,12 +764,12 @@ def test_gdb_breakpoint_on_later_run_start_hits(gdb_module_result_emulator):
         assert client.continue_() == "W00"
     finally:
         client.close()
-    assert _read_server_result(proc) == [None, None, None]
+    assert _get_error_types(target.wait()) == [None, None, None]
 
 
 @pytest.mark.parametrize("gdb_module_result_emulator", ["a100000000"], indirect=True)  # mov eax, [0]
 def test_gdb_breakpoint_on_run_start_after_a_fault_hits(gdb_module_result_emulator):
-    port, proc, exports = gdb_module_result_emulator
+    port, target, exports = gdb_module_result_emulator
     client = GdbRspClient(port)
     try:
         client.query_halt_reason()
@@ -975,12 +784,12 @@ def test_gdb_breakpoint_on_run_start_after_a_fault_hits(gdb_module_result_emulat
         assert client.continue_() == "W00"
     finally:
         client.close()
-    assert _read_server_result(proc) == ["invalid_read", None, None]
+    assert _get_error_types(target.wait()) == ["invalid_read", None, None]
 
 
 @pytest.mark.parametrize("gdb_module_result_emulator", ["a100000000"], indirect=True)  # mov eax, [0]
 def test_gdb_breakpoint_on_fault_pc_does_not_hide_later_run_starts(gdb_module_result_emulator):
-    port, proc, exports = gdb_module_result_emulator
+    port, target, exports = gdb_module_result_emulator
     client = GdbRspClient(port)
     try:
         client.query_halt_reason()
@@ -997,7 +806,7 @@ def test_gdb_breakpoint_on_fault_pc_does_not_hide_later_run_starts(gdb_module_re
 
 
 def test_gdb_breakpoint_at_fault_pc_hits_in_the_next_run(gdb_export_fault_emulator):
-    port, proc, exports = gdb_export_fault_emulator
+    port, target, exports = gdb_export_fault_emulator
     client = GdbRspClient(port)
     try:
         client.query_halt_reason()
@@ -1014,7 +823,7 @@ def test_gdb_breakpoint_at_fault_pc_hits_in_the_next_run(gdb_export_fault_emulat
 
 @pytest.mark.parametrize("gdb_shellcode_emulator", ["b907000000cd29c3"], indirect=True)  # mov ecx, 7; int 0x29; ret
 def test_gdb_stops_at_fastfail(gdb_shellcode_emulator):
-    port, proc, address, _ = gdb_shellcode_emulator
+    port, target, address, _ = gdb_shellcode_emulator
     client = GdbRspClient(port)
     try:
         client.query_halt_reason()
@@ -1023,12 +832,12 @@ def test_gdb_stops_at_fastfail(gdb_shellcode_emulator):
         assert client.continue_() == "X0b"
     finally:
         client.close()
-    assert _read_server_result(proc)["error"] == "unhandled_interrupt"
+    assert _get_error_types(target.wait()) == ["unhandled_interrupt"]
 
 
 @pytest.mark.parametrize("gdb_module_result_emulator", ["a100000000"], indirect=True)  # mov eax, [0]
 def test_gdb_fault_in_first_run_still_gives_final_stop(gdb_module_result_emulator):
-    port, proc, _ = gdb_module_result_emulator
+    port, target, _ = gdb_module_result_emulator
     client = GdbRspClient(port)
     try:
         client.query_halt_reason()
@@ -1037,12 +846,12 @@ def test_gdb_fault_in_first_run_still_gives_final_stop(gdb_module_result_emulato
         assert client.continue_() == "W00"
     finally:
         client.close()
-    assert _read_server_result(proc) == ["invalid_read", None, None]
+    assert _get_error_types(target.wait()) == ["invalid_read", None, None]
 
 
 @pytest.mark.parametrize("gdb_shellcode_emulator", ["c3"], indirect=True)  # ret
 def test_gdb_step_past_last_instruction_exits(gdb_shellcode_emulator):
-    port, proc, _, _ = gdb_shellcode_emulator
+    port, target, _, _ = gdb_shellcode_emulator
     client = GdbRspClient(port)
     try:
         client.query_halt_reason()
@@ -1051,12 +860,12 @@ def test_gdb_step_past_last_instruction_exits(gdb_shellcode_emulator):
         assert client.step() == "W00"
     finally:
         client.close()
-    assert _read_server_result(proc)["error"] is None
+    assert _get_error_types(target.wait()) == [None]
 
 
 @pytest.mark.parametrize("gdb_shellcode_emulator", ["a322222222c3"], indirect=True)  # mov [scratch], eax; ret
 def test_gdb_watch_stop_reports_watched_address(gdb_shellcode_emulator):
-    port, proc, _, scratch = gdb_shellcode_emulator
+    port, target, _, scratch = gdb_shellcode_emulator
     client = GdbRspClient(port)
     try:
         client.query_halt_reason()
@@ -1097,7 +906,7 @@ def test_gdb_stop_inserted_after_code_ran_hits(gdb_shellcode_emulator, insert, k
 @pytest.mark.parametrize("gdb_shellcode_emulator", ["a100000000c3"], indirect=True)  # mov eax, [0]; ret
 @pytest.mark.parametrize("resume", ["C0b", "S0b", "vCont;C0b:1", "vCont;S0b:1"])
 def test_gdb_resume_with_signal_after_fault(gdb_shellcode_emulator, resume):
-    port, proc, address, _ = gdb_shellcode_emulator
+    port, target, address, _ = gdb_shellcode_emulator
     client = GdbRspClient(port)
     try:
         client.query_halt_reason()
@@ -1108,7 +917,7 @@ def test_gdb_resume_with_signal_after_fault(gdb_shellcode_emulator, resume):
         assert client.query(resume) == "X0b"
     finally:
         client.close()
-    assert _read_server_result(proc)["error"] == "invalid_read"
+    assert _get_error_types(target.wait()) == ["invalid_read"]
 
 
 @pytest.mark.parametrize("gdb_shellcode_emulator", ["9090c3"], indirect=True)  # nop; nop; ret
@@ -1128,7 +937,7 @@ def test_gdb_resume_with_signal_at_address(gdb_shellcode_emulator, resume):
 @pytest.mark.parametrize("gdb_shellcode_emulator", ["90f490c3"], indirect=True)  # nop; hlt; nop; ret
 @pytest.mark.parametrize("step", [False, True], ids=["continue", "step"])
 def test_gdb_stops_at_hlt(gdb_shellcode_emulator, step):
-    port, proc, address, _ = gdb_shellcode_emulator
+    port, target, address, _ = gdb_shellcode_emulator
     client = GdbRspClient(port)
     try:
         client.query_halt_reason()
@@ -1141,7 +950,7 @@ def test_gdb_stops_at_hlt(gdb_shellcode_emulator, step):
         assert client.continue_() == "X0b"
     finally:
         client.close()
-    assert _read_server_result(proc)["error"] == "privileged_instruction"
+    assert _get_error_types(target.wait()) == ["privileged_instruction"]
 
 
 # mov eax, address + 0x40; mov byte [eax + 1], 2; nop...; at 0x40: mov al, 1; ret
@@ -1150,7 +959,7 @@ _PATCH_OWN_PAGE = "b811111111c6400102" + "90" * (0x40 - 9) + "b001c3"
 
 @pytest.mark.parametrize("gdb_shellcode_emulator", [pytest.param(_PATCH_OWN_PAGE, id="patch")], indirect=True)
 def test_gdb_step_over_store_into_own_code_page(gdb_shellcode_emulator):
-    port, proc, address, _ = gdb_shellcode_emulator
+    port, target, address, _ = gdb_shellcode_emulator
     client = GdbRspClient(port)
     try:
         client.query_halt_reason()
@@ -1162,7 +971,7 @@ def test_gdb_step_over_store_into_own_code_page(gdb_shellcode_emulator):
         assert client.continue_() == "W00"
     finally:
         client.close()
-    assert _read_server_result(proc)["error"] is None
+    assert _get_error_types(target.wait()) == [None]
 
 
 def _load_patch_own_page(se: Speakeasy) -> int:
@@ -1219,26 +1028,25 @@ _LONG_LOOP = "b900001000" + "90" * 16 + "4975edc3"
 _LONG_LOOP_RET = 24
 
 
-def _time_continue(code: str, breakpoint_offset: int | None) -> tuple[float, str, int]:
-    port, proc, address, _ = _start_shellcode_server(code)
-    client = GdbRspClient(port)
-    try:
-        client.query_halt_reason()
-        if breakpoint_offset is not None:
-            assert client.query(f"Z0,{address + breakpoint_offset:x},1") == "OK"
-        started = time.monotonic()
-        stop = client.continue_()
-        elapsed = time.monotonic() - started
-        return elapsed, stop, client.read_x86_registers().eip - address
-    finally:
-        client.close()
-        _stop_server(proc)
+def _time_continue(config: dict, code: str, breakpoint_offset: int | None) -> tuple[float, str, int]:
+    with _scratch_shellcode_target(config, code) as (target, address, _):
+        client = GdbRspClient(target.port)
+        try:
+            client.query_halt_reason()
+            if breakpoint_offset is not None:
+                assert client.query(f"Z0,{address + breakpoint_offset:x},1") == "OK"
+            started = time.monotonic()
+            stop = client.continue_()
+            elapsed = time.monotonic() - started
+            return elapsed, stop, client.read_x86_registers().eip - address
+        finally:
+            client.close()
 
 
-def test_gdb_breakpoint_keeps_code_outside_it_fast():
-    baseline, stop, _ = _time_continue(_LONG_LOOP, None)
+def test_gdb_breakpoint_keeps_code_outside_it_fast(config):
+    baseline, stop, _ = _time_continue(config, _LONG_LOOP, None)
     assert stop.startswith("T05") and "swbreak" not in stop
-    elapsed, stop, offset = _time_continue(_LONG_LOOP, _LONG_LOOP_RET)
+    elapsed, stop, offset = _time_continue(config, _LONG_LOOP, _LONG_LOOP_RET)
     assert stop.startswith("T05") and "swbreak:;" in stop
     assert offset == _LONG_LOOP_RET
     # The loop takes a few milliseconds, so the bound also has a fixed part for the time of the stop reply.
@@ -1306,7 +1114,7 @@ def test_gdb_resume_at_another_pc_runs_the_code_there_instead_of_ending_the_run(
 
 @pytest.mark.parametrize("gdb_shellcode_emulator", ["89e0ffe0"], indirect=True)  # mov eax, esp; jmp eax
 def test_gdb_stops_at_fetch_from_non_executable_page(gdb_shellcode_emulator):
-    port, proc, _, _ = gdb_shellcode_emulator
+    port, target, _, _ = gdb_shellcode_emulator
     client = GdbRspClient(port)
     try:
         client.query_halt_reason()
@@ -1316,7 +1124,7 @@ def test_gdb_stops_at_fetch_from_non_executable_page(gdb_shellcode_emulator):
         assert client.continue_() == "X0b"
     finally:
         client.close()
-    assert _read_server_result(proc)["error"] == "invalid_protect_fetch"
+    assert _get_error_types(target.wait()) == ["invalid_protect_fetch"]
 
 
 def test_gdb_stops_at_fault_in_api_handler_that_runs_guest_code(config):
@@ -1378,7 +1186,7 @@ def test_gdb_detach_at_api_handler_error_runs_the_next_runs(config, resume, runs
 @pytest.mark.parametrize("gdb_shellcode_emulator", ["c3"], indirect=True)  # ret
 @pytest.mark.parametrize(("resume", "reply"), [("D", "OK"), ("k", None)])
 def test_gdb_leave_at_the_final_stop(gdb_shellcode_emulator, resume, reply):
-    port, proc, _, _ = gdb_shellcode_emulator
+    port, target, _, _ = gdb_shellcode_emulator
     client = GdbRspClient(port)
     try:
         client.query_halt_reason()
@@ -1389,7 +1197,7 @@ def test_gdb_leave_at_the_final_stop(gdb_shellcode_emulator, resume, reply):
             assert client.query(resume) == reply
     finally:
         client.close()
-    assert _read_server_result(proc)["error"] is None
+    assert _get_error_types(target.wait()) == [None]
 
 
 def test_gdb_stops_at_read_of_the_api_trap_reservation(config):
