@@ -270,6 +270,8 @@ class RuntimeModule:
         self.stack_commit: int = image.stack_size
         self.visible_in_peb: bool = image.visible_in_peb
         self.name: str = image.name
+        # The file name of emu_path without its extension, in lowercase. get_mod_by_name compares it with each name.
+        self.file_stem: str = os.path.splitext(ntpath.basename(image.emu_path))[0].lower()
         self.sections: list[SectionEntry] = image.sections
         # The bytes of a guest image after the load, only if memory.strings is on.
         # get_mem_strings compares them with memory to find the strings that the guest writes in its image.

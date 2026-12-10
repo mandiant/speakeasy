@@ -2099,11 +2099,7 @@ class WindowsEmulator(BinaryEmulator):
     def get_mod_by_name(self, name):
         name_lower = name.lower()
         for mod in self.modules:
-            mod_name = ntpath.basename(mod.emu_path)
-            base_name = os.path.splitext(mod_name)[0]
-            if base_name.lower() == name_lower:
-                return mod
-            if mod.name and mod.name.lower() == name_lower:
+            if mod.file_stem == name_lower or (mod.name and mod.name.lower() == name_lower):
                 return mod
         return None
 
