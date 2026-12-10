@@ -1313,7 +1313,7 @@ class WindowsEmulator(BinaryEmulator):
         The exit is the call of an API, the return of a guest callback, or the return of the run.
         """
         pc = self.get_pc()
-        entry = self.api_registry.traps.get(pc)
+        entry = self.api_registry.get_trap_entry(pc)
         if entry is not None:
             return self._get_suspended_api_call(entry)
         run = self.curr_run
@@ -2712,7 +2712,7 @@ class WindowsEmulator(BinaryEmulator):
             if address == winemu.GUEST_CALLBACK_RETURN_ADDR and self.curr_run and self.curr_run.guest_callbacks:
                 self._record_exit(CallbackReturn())
                 return True
-            entry = self.api_registry.traps.get(address)
+            entry = self.api_registry.get_trap_entry(address)
             if entry is not None:
                 self._record_exit(self._get_suspended_api_call(entry))
                 return True
@@ -3876,17 +3876,16 @@ class WindowsEmulator(BinaryEmulator):
         If two symbols have the same address, the API registry entry wins.
         The result does not include forwarder strings or API tokens.
         """
+        registry = self.api_registry
         symbols = {
             address: value
             for address, value in self.symbols.items()
-            if not self.api_registry.overlaps_traps(address)
-            and not (
-                address in self.api_registry.entries and self.api_registry.entries[address].export.forwarder is not None
-            )
+            if not registry.overlaps_traps(address)
+            and ((entry := registry.get_entry(address)) is None or entry.export.forwarder is None)
         }
         symbols.update(
-            (address, (entry.dll, entry.name))
-            for address, entry in self.api_registry.entries.items()
+            (entry.address, (entry.dll, entry.name))
+            for entry in registry.get_entries()
             if entry.export.forwarder is None
         )
         return symbols
@@ -3915,7 +3914,7 @@ class WindowsEmulator(BinaryEmulator):
 
     def _get_exact_symbol(self, address: int) -> str | None:
         """Get the symbol whose address is ``address`` as "dll.name", or None. An address inside an API is no symbol."""
-        entry = self.api_registry.entries.get(address)
+        entry = self.api_registry.get_entry(address)
         if entry is not None:
             return entry.symbol
         if self.api_registry.overlaps_traps(address):
@@ -4076,7 +4075,7 @@ class WindowsEmulator(BinaryEmulator):
         ``ApiRegistry`` adds this hook on each synthetic module when ``memory.accesses`` is set. Then
         ``_hook_code_tracing`` keeps the address of the last instruction in ``prev_pc``.
         """
-        entry = self.api_registry.entries.get(addr)
+        entry = self.api_registry.get_entry(addr)
         # prev_pc is 0 when Unicorn starts at the API entry, for example after a debugger step or a breakpoint
         # there. The hook ran at the entry before that stop, so keep the call site that it recorded.
         if entry is not None and entry.trap is not None and self.prev_pc:

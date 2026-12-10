@@ -241,7 +241,7 @@ def is_abnormal_termination(emu) -> bool:
     if newest is None:
         return False
     node, _, handler = newest
-    entry = emu.api_registry.entries.get(handler)
+    entry = emu.api_registry.get_entry(handler)
     if entry is None or entry.name != UNWIND_HANDLER:
         return False
     registration = _u32(emu, node + UNWIND_REGISTRATION)
