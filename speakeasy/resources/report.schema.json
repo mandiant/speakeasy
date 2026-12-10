@@ -1653,7 +1653,7 @@
             }
           ],
           "default": null,
-          "description": "File name of the module, such as ``sample.exe`` or ``kernel32.dll``, the same as ``memory.modules[].name``. Only for a part of a module image.",
+          "description": "File name of the module, such as ``sample.exe`` or ``KERNEL32.DLL``, the same as ``memory.modules[].name``. Only for a part of a module image.",
           "title": "Module"
         },
         "section": {
@@ -2600,7 +2600,7 @@
             }
           ],
           "default": null,
-          "description": "File name of the module, such as ``sample.exe`` or ``kernel32.dll``, the same as ``memory.modules[].name``. Only for a part of a module image.",
+          "description": "File name of the module, such as ``sample.exe`` or ``KERNEL32.DLL``, the same as ``memory.modules[].name``. Only for a part of a module image.",
           "title": "Module"
         },
         "section": {

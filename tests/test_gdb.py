@@ -445,7 +445,7 @@ def test_gdb_ida_process_metadata(gdb_emulator):
 
         libraries = client.query("qXfer:libraries:read::0,4000")
         assert libraries.startswith("l<library-list")
-        assert "kernel32.dll" in libraries
+        assert "KERNEL32.DLL" in libraries
         assert '<segment address="0x' in libraries
 
         executable = client.query("qXfer:exec-file:read::0,4000")

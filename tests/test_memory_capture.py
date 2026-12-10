@@ -56,7 +56,7 @@ def test_only_guest_memory_has_contents(report_with_dumps):
     layout = run.memory.layout
 
     assert all(region.data_ref for region in layout if region.module == image)
-    assert any(region.module == "kernel32.dll" for region in layout)
+    assert any(region.module == "KERNEL32.DLL" for region in layout)
     assert not [region for region in layout if region.module not in (None, image) and region.data_ref]
     assert not [
         region

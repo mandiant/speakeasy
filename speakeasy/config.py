@@ -217,7 +217,8 @@ _DEFAULT_SYSTEM_MODULES: list[dict[str, Any]] = [
 
 _DEFAULT_USER_MODULES: list[dict[str, Any]] = [
     {"name": "ntdll", "base_addr": 0x7C000000, "path": "C:\\Windows\\system32\\ntdll.dll"},
-    {"name": "kernel32", "base_addr": 0x77000000, "path": "C:\\Windows\\system32\\kernel32.dll"},
+    {"name": "kernel32", "base_addr": 0x77000000, "path": "C:\\Windows\\system32\\KERNEL32.DLL"},
+    {"name": "kernelbase", "base_addr": 0x6F000000, "path": "C:\\Windows\\system32\\KERNELBASE.dll"},
     {"name": "ws2_32", "base_addr": 0x78C00000, "path": "C:\\Windows\\system32\\ws2_32.dll"},
     {"name": "wininet", "base_addr": 0x7BC00000, "path": "C:\\Windows\\system32\\wininet.dll"},
     {"name": "winhttp", "base_addr": 0x7BA00000, "path": "C:\\Windows\\system32\\winhttp.dll"},

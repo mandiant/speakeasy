@@ -160,7 +160,7 @@ All emulated processes share one address space, so `memory` of a run also has th
 
 `memory.layout` has the memory regions at the end of a run, in the order of `base`. Each region has `base`, `size` and `permissions`. `permissions` has three characters, `r`, `w` and `x`, with `-` for a permission that the region does not have, such as `r-x`. `tag` is the tag that the memory manager gave to the region, such as `api.VirtualAlloc`, `api.heap.HeapAlloc`, `emu.stack` or `emu.struct.PEB`. The tag does not include the address of the region, so use `base` to identify a region. A region with no tag, such as a small allocation of an API handler, has no `tag`. [Memory management](memory.md#memory-tags) describes the tags.
 
-The emulator splits the image of a module into one region for the PE headers and one region for each section. Each of these regions has the tag `emu.module`, `module` with the file name of the module, such as `sample.exe` or `kernel32.dll`, and `section` with the section name, such as `.text`, or `headers`. `module` is the same as `name` in `memory.modules`. The image of shellcode input is one region with `section` `shellcode`, and its `module` is the SHA-256 of the input. An address in a module image that is outside the headers and the sections belongs to the full image. In `address_region` of an error, such an address has a region with the base and the size of the image, `module`, and no `section`.
+The emulator splits the image of a module into one region for the PE headers and one region for each section. Each of these regions has the tag `emu.module`, `module` with the file name of the module, such as `sample.exe` or `KERNEL32.DLL`, and `section` with the section name, such as `.text`, or `headers`. `module` is the same as `name` in `memory.modules`. The image of shellcode input is one region with `section` `shellcode`, and its `module` is the SHA-256 of the input. An address in a module image that is outside the headers and the sections belongs to the full image. In `address_region` of an error, such an address has a region with the base and the size of the image, `module`, and no `section`.
 
 A region has `base`, and a field that refers to a region by its base has the name `region`. For an address in a module image, this is the base of its headers or section.
 
@@ -636,7 +636,7 @@ This example shows each field. It is not the output of one run, and the values d
             "size": 57344,
             "permissions": "r-x",
             "tag": "emu.module",
-            "module": "kernel32.dll",
+            "module": "KERNEL32.DLL",
             "section": ".text",
             "freed": false
           },

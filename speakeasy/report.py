@@ -65,7 +65,7 @@ class RegionInfo(BaseModel):
     module: str | None = Field(
         default=None,
         description=(
-            "File name of the module, such as ``sample.exe`` or ``kernel32.dll``, the same as "
+            "File name of the module, such as ``sample.exe`` or ``KERNEL32.DLL``, the same as "
             "``memory.modules[].name``. Only for a part of a module image."
         ),
     )
