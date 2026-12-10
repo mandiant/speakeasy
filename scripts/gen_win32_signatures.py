@@ -644,7 +644,16 @@ def logger_debug(msg: str) -> None:
         print(msg, file=sys.stderr)
 
 
-def generate(win32json_root: str, overrides_path: str) -> tuple[dict, collections.Counter]:
+def get_git_commit(root: str) -> str | None:
+    try:
+        return subprocess.check_output(
+            ["git", "-C", root, "rev-parse", "HEAD"], stderr=subprocess.DEVNULL, text=True
+        ).strip()
+    except Exception:
+        return None
+
+
+def generate(win32json_root: str, overrides_path: str, commit: str | None = None) -> tuple[dict, collections.Counter]:
     namespaces, functions, constants = load_win32json(win32json_root)
     overrides = load_overrides(overrides_path)
     resolver = TypeResolver(namespaces)
@@ -687,14 +696,6 @@ def generate(win32json_root: str, overrides_path: str) -> tuple[dict, collection
         with open(version_path, encoding="utf-8") as f:
             version = f.read().strip()
 
-    commit = None
-    try:
-        commit = subprocess.check_output(
-            ["git", "-C", win32json_root, "rev-parse", "HEAD"], stderr=subprocess.DEVNULL, text=True
-        ).strip()
-    except Exception:
-        pass
-
     doc = {
         "format": FORMAT_VERSION,
         "source": "win32json",
@@ -727,7 +728,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--stats", action="store_true", help="print generation statistics")
     args = ap.parse_args(argv)
 
-    doc, stats = generate(args.win32json, args.overrides)
+    doc, stats = generate(args.win32json, args.overrides, get_git_commit(args.win32json))
     raw_size = write_output(doc, args.output)
     print(
         f"wrote {args.output}: {stats['functions']} functions "

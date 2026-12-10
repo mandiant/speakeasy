@@ -794,7 +794,16 @@ def load_headers(root: str) -> dict[str, str]:
     return headers
 
 
-def generate(phnt_root: str) -> tuple[dict, collections.Counter]:
+def get_git_commit(root: str) -> str | None:
+    try:
+        return subprocess.check_output(
+            ["git", "-C", root, "rev-parse", "HEAD"], stderr=subprocess.DEVNULL, text=True
+        ).strip()
+    except Exception:
+        return None
+
+
+def generate(phnt_root: str, commit: str | None = None) -> tuple[dict, collections.Counter]:
     headers = load_headers(phnt_root)
     types = TypeTable()
     for text in headers.values():
@@ -840,14 +849,6 @@ def generate(phnt_root: str) -> tuple[dict, collections.Counter]:
         enums[name] = entry
     stats["enums"] = len(enums)
 
-    commit = None
-    try:
-        commit = subprocess.check_output(
-            ["git", "-C", phnt_root, "rev-parse", "HEAD"], stderr=subprocess.DEVNULL, text=True
-        ).strip()
-    except Exception:
-        pass
-
     doc = {
         "format": FORMAT_VERSION,
         "source": "phnt",
@@ -878,7 +879,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--stats", action="store_true", help="print generation statistics")
     args = ap.parse_args(argv)
 
-    doc, stats = generate(args.phnt)
+    doc, stats = generate(args.phnt, get_git_commit(args.phnt))
     raw_size = write_output(doc, args.output)
     print(
         f"wrote {args.output}: {stats['functions']} functions "
