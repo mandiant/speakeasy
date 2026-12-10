@@ -191,8 +191,6 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         # Find handles are not kernel objects, so CloseHandle does not close them
         self.find_files: HandleTable = HandleTable(emu.handle_allocator, release=lambda obj: None)
         self.find_volumes: HandleTable = HandleTable(emu.handle_allocator, release=lambda obj: None)
-        self.tls_count: int = 0
-        self.fls_count: int = 0
         self.tick_counter: int = winemu.START_TICK_COUNT
         self.perf_base: int = 0x5FD27D571F - self.tick_counter * 10000
         self.start_time: int = emu.start_time
@@ -2824,9 +2822,13 @@ class Kernel32(ExceptionApis, api.ApiHandler):
     def TlsAlloc(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
         """
         DWORD TlsAlloc();
+
+        Speakeasy gives each process its own indexes in sequence from 0. It does not reuse an index after TlsFree,
+        and it does not return TLS_OUT_OF_INDEXES.
         """
-        idx = self.tls_count
-        self.tls_count += 1
+        proc = emu.get_current_process()
+        idx = proc.next_tls_index
+        proc.next_tls_index += 1
         return idx
 
     @apihook("TlsSetValue", argc=2)
@@ -2841,6 +2843,7 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         1087, in the thread object.
         """
         dwTlsIndex, lpTlsValue = argv
+        dwTlsIndex &= 0xFFFFFFFF
         thread = emu.get_current_thread()
 
         if dwTlsIndex < TLS_MINIMUM_AVAILABLE:
@@ -2887,9 +2890,13 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         DWORD FlsAlloc(
             PFLS_CALLBACK_FUNCTION lpCallback
         );
+
+        Speakeasy gives each process its own indexes in sequence from 0. It does not reuse an index after FlsFree,
+        and it does not return FLS_OUT_OF_INDEXES. It does not call lpCallback.
         """
-        idx = self.fls_count
-        self.fls_count += 1
+        proc = emu.get_current_process()
+        idx = proc.next_fls_index
+        proc.next_fls_index += 1
         return idx
 
     @apihook("FlsSetValue", argc=2)
@@ -2906,7 +2913,7 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         thread = emu.get_current_thread()
         fls = thread.fls
 
-        if dwFlsIndex < max(self.fls_count, 1):
+        if dwFlsIndex < max(emu.get_current_process().next_fls_index, 1):
             fls.extend([0] * (dwFlsIndex + 1 - len(fls)))
             fls[dwFlsIndex] = lpFlsData
             thread.fls = fls
@@ -2930,7 +2937,7 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         thread = emu.get_current_thread()
         fls = thread.fls
 
-        if dwFlsIndex < max(self.fls_count, 1):
+        if dwFlsIndex < max(emu.get_current_process().next_fls_index, 1):
             if dwFlsIndex < len(fls):
                 rv = fls[dwFlsIndex]
             emu.set_last_error(windefs.ERROR_SUCCESS)

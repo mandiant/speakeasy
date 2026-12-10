@@ -787,6 +787,23 @@ def test_tls_index_is_valid_in_every_thread(dll_emu: Speakeasy) -> None:
     assert dll_emu.emu.get_last_error() == windefs.ERROR_SUCCESS
 
 
+def test_each_process_allocates_its_own_tls_and_fls_indexes(dll_emu: Speakeasy) -> None:
+    start_process(dll_emu)
+    emu = dll_emu.emu
+    parent = emu.get_current_process()
+
+    def alloc_indexes() -> tuple[int, int]:
+        return call(dll_emu, "kernel32", "TlsAlloc", [])[0], call(dll_emu, "kernel32", "FlsAlloc", [0])[0]
+
+    assert [alloc_indexes() for _ in range(2)] == [(0, 0), (1, 1)]
+
+    emu.set_current_process(objman.Process(emu))
+    assert alloc_indexes() == (0, 0)
+
+    emu.set_current_process(parent)
+    assert alloc_indexes() == (2, 2)
+
+
 @pytest.mark.parametrize("index", [5, 63, 64, 1087])
 def test_tls_accepts_an_index_that_tls_alloc_did_not_return(dll_emu: Speakeasy, index: int) -> None:
     start_process(dll_emu)
