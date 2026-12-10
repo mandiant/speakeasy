@@ -45,7 +45,7 @@ def test_the_parts_of_a_module_image_have_the_module_and_the_section(text_write)
     assert {"headers", ".text", ".data"} <= set(parts)
     assert {region.tag for region in parts.values()} == {"emu.module"}
     assert (parts["headers"].base, parts[".text"].base, parts[".data"].base) == (base, base + TEXT_RVA, base + DATA_RVA)
-    assert any(region.module == "kernel32.dll" and region.section == ".text" for region in memory.layout)
+    assert any(region.module == "KERNEL32.DLL" and region.section == ".text" for region in memory.layout)
 
 
 def test_a_tag_does_not_repeat_the_base_address(text_write):

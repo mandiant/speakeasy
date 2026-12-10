@@ -141,7 +141,7 @@ Speakeasy checks the values of the config before the emulation starts. A value t
       {
         "name": "kernel32",
         "base_addr": "0x77000000",
-        "path": "C:\\Windows\\system32\\kernel32.dll"
+        "path": "C:\\Windows\\system32\\KERNEL32.DLL"
       }
     ],
 

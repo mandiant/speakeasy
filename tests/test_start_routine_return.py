@@ -61,7 +61,7 @@ def run_exe(config, data):
 
 def get_kernel32_base(entry):
     assert entry.memory is not None
-    return next(module.base for module in entry.memory.modules if module.name == "kernel32.dll")
+    return next(module.base for module in entry.memory.modules if module.name == "KERNEL32.DLL")
 
 
 def api_names(entry):

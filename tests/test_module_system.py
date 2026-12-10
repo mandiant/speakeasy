@@ -48,3 +48,15 @@ def test_win32_shellcode_peb_uses_mapped_user_modules(config):
     assert system_names.isdisjoint(peb_names)
     assert {"main", "ntdll", "kernel32", "kernelbase", "wininet"} <= peb_names
     assert all(header == b"MZ" for header in mapped_headers)
+
+
+def test_core_loader_entries_use_the_windows_base_names():
+    se = Speakeasy()
+    try:
+        se.run_shellcode(se.load_shellcode(data=b"\xc3", arch="amd64"))
+        entries = se.emu.get_current_process().ldr_entries
+        names = [se.read_mem_string(entry.object.BaseDllName.Buffer, width=2) for entry in entries]
+    finally:
+        se.shutdown()
+
+    assert names[1:4] == ["ntdll.dll", "KERNEL32.DLL", "KERNELBASE.dll"]
