@@ -134,6 +134,25 @@ class AdvApi32(api.ApiHandler):
         self.write_dword(lpType, code)
         arg.display = decode(REG_VALUE_TYPE, code)
 
+    def write_value_data(self, val, cw, lpType, type_arg, lpData, lpcbData, size):
+        """
+        Write the type, the data and the data size of ``val`` for a value query, and return the status.
+
+        ``size`` is the size of the ``lpData`` buffer. Without ``lpData``, the method writes only the type and the size.
+        """
+        self.write_value_type(val, lpType, type_arg)
+        output = val.get_bytes(cw)
+        if lpcbData:
+            self.write_dword(lpcbData, len(output))
+        if not lpData:
+            return windefs.ERROR_SUCCESS
+        if not lpcbData:
+            return windefs.ERROR_INVALID_PARAMETER
+        if len(output) > size:
+            return windefs.ERROR_MORE_DATA
+        self.mem_write(lpData, output)
+        return windefs.ERROR_SUCCESS
+
     @apihook("RegQueryValueEx", argc=6, conv=_arch.CALL_CONV_STDCALL)
     def RegQueryValueEx(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
         """
@@ -166,17 +185,7 @@ class AdvApi32(api.ApiHandler):
             return windefs.ERROR_INVALID_HANDLE
         val = emu.regman.read_value(key, value_name, cw, handle=hKey, buffer=lpData, size=length)
         if val:
-            self.write_value_type(val, lpType, ctx.args["lpType"])
-            output = val.get_bytes(cw)
-            if lpcbData:
-                self.write_dword(lpcbData, len(output))
-            if lpData:
-                if not lpcbData:
-                    rv = windefs.ERROR_INVALID_PARAMETER
-                elif len(output) > length:
-                    rv = windefs.ERROR_MORE_DATA
-                else:
-                    self.mem_write(lpData, output)
+            rv = self.write_value_data(val, cw, lpType, ctx.args["lpType"], lpData, lpcbData, length)
 
         # For now, return an empty buffer
         else:
@@ -316,6 +325,49 @@ class AdvApi32(api.ApiHandler):
                         self.write_mem_string(name, lpName, cw)
                         rv = windefs.ERROR_SUCCESS
         return rv, name
+
+    @apihook("RegEnumValue", argc=8, conv=_arch.CALL_CONV_STDCALL)
+    def RegEnumValue(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        LSTATUS RegEnumValue(
+            HKEY hKey,
+            DWORD dwIndex,
+            LPTSTR lpValueName,
+            LPDWORD lpcchValueName,
+            LPDWORD lpReserved,
+            LPDWORD lpType,
+            LPBYTE lpData,
+            LPDWORD lpcbData
+        );
+
+        The handler gives the values in the order in which the registry manager created them. The
+        registry manager records a ``reg_read_value`` event for each value that the handler gives,
+        also when the guest asks only for the name.
+        """
+        hKey, dwIndex, lpValueName, lpcchValueName, lpReserved, lpType, lpData, lpcbData = argv
+        dwIndex &= 0xFFFFFFFF
+
+        key = self.get_reg_key(hKey)
+        if not key:
+            return windefs.ERROR_INVALID_HANDLE
+        ctx.args["hKey"].display = key.get_path()
+
+        values = key.get_values()
+        if dwIndex >= len(values):
+            return windefs.ERROR_NO_MORE_ITEMS
+        if not lpValueName or not lpcchValueName or (lpData and not lpcbData):
+            return windefs.ERROR_INVALID_PARAMETER
+
+        name = values[dwIndex].get_name()
+        if self.read_dword(lpcchValueName) < len(name) + 1:
+            return windefs.ERROR_MORE_DATA
+        cw = self.get_char_width(ctx)
+        self.write_mem_string(name, lpValueName, cw)
+        self.write_dword(lpcchValueName, len(name))
+
+        size = self.read_dword(lpcbData) if lpcbData else 0
+        val = emu.regman.read_value(key, name, cw, handle=hKey, buffer=lpData, size=size)
+        return self.write_value_data(val, cw, lpType, ctx.args["lpType"], lpData, lpcbData, size)
 
     @apihook("RegCreateKey", argc=3)
     def RegCreateKey(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -2104,17 +2156,7 @@ class AdvApi32(api.ApiHandler):
         if key:
             val = emu.regman.read_value(key, value_name, cw, handle=hnd, buffer=pvData, size=length)
             if val:
-                self.write_value_type(val, pdwType, ctx.args["pdwType"])
-                output = val.get_bytes(cw)
-                if pcbData:
-                    self.write_dword(pcbData, len(output))
-                if pvData:
-                    if not pcbData:
-                        rv = windefs.ERROR_INVALID_PARAMETER
-                    elif len(output) > length:
-                        rv = windefs.ERROR_MORE_DATA
-                    else:
-                        self.mem_write(pvData, output)
+                rv = self.write_value_data(val, cw, pdwType, ctx.args["pdwType"], pvData, pcbData, length)
 
             # For now, return an empty buffer
             else:
