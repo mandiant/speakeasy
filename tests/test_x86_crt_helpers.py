@@ -80,3 +80,59 @@ def test_division_by_zero_raises_an_exception_in_the_guest(config: dict[str, Any
         assert run.error is None
         assert run.return_value == 42
         assert se.mem_read(data, 4) == dword(STATUS_INTEGER_DIVIDE_BY_ZERO)
+
+
+@pytest.mark.parametrize(
+    ("name", "quotient", "remainder"),
+    [("_alldvrm", -3, -1), ("_aulldvrm", 0x7FFFFFFF_FFFFFFFC, 1)],
+)
+def test_divide_and_remainder_helpers_return_both_results(
+    dll_emu: Speakeasy, name: str, quotient: int, remainder: int
+) -> None:
+    emu = dll_emu.emu
+    eax, _ = call(dll_emu, "ntdll", name, [-7 & 0xFFFFFFFF, 0xFFFFFFFF, 2, 0])
+    assert emu.reg_read(e_arch.X86_REG_EDX) << 32 | eax == quotient & 0xFFFFFFFFFFFFFFFF
+    assert emu.reg_read(e_arch.X86_REG_EBX) << 32 | emu.reg_read(e_arch.X86_REG_ECX) == remainder & 0xFFFFFFFFFFFFFFFF
+
+
+@pytest.mark.parametrize(("name", "alignment"), [("_alloca_probe_8", 8), ("_alloca_probe_16", 16)])
+def test_aligned_alloca_probes_move_esp_to_an_aligned_frame(config: dict[str, Any], name: str, alignment: int) -> None:
+    config["apis"]["stubs"] = True
+    with Speakeasy(config=config) as se:
+        se.run_shellcode(se.load_shellcode(data=b"\xc3", arch="x86"))
+        code, out = se.mem_alloc(0x1000), se.mem_alloc(0x1000)
+
+        main = b"\x89\x25" + dword(out)  # [out] = esp
+        main += b"\xb8" + dword(0x1001)  # mov eax, 0x1001
+        main += b"\xb9" + dword(se.emu.get_proc("ntdll", name)) + b"\xff\xd1"  # call the helper
+        main += b"\x89\x25" + dword(out + 4)  # [out + 4] = esp
+        main += b"\x8b\x25" + dword(out) + b"\xc3"  # mov esp, [out]; ret
+        se.mem_write(code, main)
+
+        se.call(code)
+
+        assert se.get_report().runs[-1].error is None
+        before, after = struct.unpack("<2I", se.mem_read(out, 8))
+        assert after == (before - 0x1001) & -alignment
+
+
+def test_x64_chkstk_keeps_rax_and_rsp(config: dict[str, Any]) -> None:
+    config["apis"]["stubs"] = True
+    with Speakeasy(config=config) as se:
+        se.run_shellcode(se.load_shellcode(data=b"\xc3", arch="x64"))
+        code, out = se.mem_alloc(0x1000), se.mem_alloc(0x1000)
+
+        main = b"\x48\x89\xe2"  # mov rdx, rsp
+        main += b"\x48\xc7\xc0" + dword(0x3000)  # mov rax, 0x3000
+        main += b"\x49\xb8" + struct.pack("<Q", se.emu.get_proc("ntdll", "__chkstk"))  # mov r8, __chkstk
+        main += b"\x41\xff\xd0"  # call r8
+        main += b"\x48\x29\xe2"  # sub rdx, rsp
+        main += b"\x48\xa3" + struct.pack("<Q", out)  # [out] = rax
+        main += b"\x48\x89\xd0\x48\xa3" + struct.pack("<Q", out + 8)  # [out + 8] = rdx
+        main += b"\xc3"  # ret
+        se.mem_write(code, main)
+
+        se.call(code)
+
+        assert se.get_report().runs[-1].error is None
+        assert struct.unpack("<2Q", se.mem_read(out, 16)) == (0x3000, 0)
