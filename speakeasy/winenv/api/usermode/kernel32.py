@@ -1669,12 +1669,7 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         """
         DWORD GetLastError();
         """
-        rv = emu.get_last_error()
-
-        # TODO: reset last error code here for now
-        emu.set_last_error(windefs.ERROR_SUCCESS)
-
-        return rv
+        return emu.get_last_error()
 
     @apihook("SetLastError", argc=1)
     def SetLastError(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -3876,6 +3871,9 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             DWORD dwMaximumSizeLow,
             LPCTSTR lpName
         );
+
+        Speakeasy does not look up a named mapping that exists. Each call makes a new mapping and sets the last
+        error to ERROR_SUCCESS, never to ERROR_ALREADY_EXISTS.
         """
         hFile, lpFileMappingAttributes, flProtect, dwMaximumSizeHigh, dwMaximumSizeLow, lpName = argv
 
@@ -3902,9 +3900,8 @@ class Kernel32(ExceptionApis, api.ApiHandler):
                 emu.set_last_error(windefs.ERROR_BAD_EXE_FORMAT)
                 return 0
 
-        hmap = self.file_create_mapping(hFile, name, size, flProtect)
-
-        return hmap
+        emu.set_last_error(windefs.ERROR_SUCCESS)
+        return self.file_create_mapping(hFile, name, size, flProtect)
 
     @apihook("MapViewOfFile", argc=5)
     def MapViewOfFile(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):

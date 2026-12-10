@@ -1122,6 +1122,46 @@ def test_the_last_error_is_teb_last_error_value(config: dict[str, Any], arch: st
         assert run.return_value == 0x5678
 
 
+def get_last_error_twice_code(arch: str, set_last_error: int, get_last_error: int, out: int) -> bytes:
+    """Call SetLastError(0x1234), then copy two GetLastError results and TEB.LastErrorValue to out."""
+    if arch == "x86":
+        code = b"\x68" + struct.pack("<I", 0x1234)  # push 0x1234
+        code += b"\xb8" + struct.pack("<I", set_last_error) + b"\xff\xd0"  # call SetLastError
+        for offset in (0, 4):
+            code += b"\xb8" + struct.pack("<I", get_last_error) + b"\xff\xd0"  # call GetLastError
+            code += b"\xb9" + struct.pack("<I", out) + b"\x89\x41" + bytes([offset])  # mov [out + offset], eax
+        code += b"\x64\xa1\x34\x00\x00\x00"  # mov eax, fs:[0x34]
+        code += b"\xb9" + struct.pack("<I", out) + b"\x89\x41\x08"  # mov [out + 8], eax
+        return code + b"\xc3"
+    code = b"\x48\x83\xec\x28"  # sub rsp, 0x28
+    code += b"\xb9" + struct.pack("<I", 0x1234)  # mov ecx, 0x1234
+    code += b"\x48\xb8" + struct.pack("<Q", set_last_error) + b"\xff\xd0"  # call SetLastError
+    for offset in (0, 4):
+        code += b"\x48\xb8" + struct.pack("<Q", get_last_error) + b"\xff\xd0"  # call GetLastError
+        code += b"\x48\xb9" + struct.pack("<Q", out) + b"\x89\x41" + bytes([offset])  # mov [out + offset], eax
+    code += b"\x65\x8b\x04\x25\x68\x00\x00\x00"  # mov eax, gs:[0x68]
+    code += b"\x48\xb9" + struct.pack("<Q", out) + b"\x89\x41\x08"  # mov [out + 8], eax
+    return code + b"\x48\x83\xc4\x28\xc3"  # add rsp, 0x28; ret
+
+
+@pytest.mark.parametrize("arch", ["x86", "x64"])
+def test_get_last_error_does_not_change_the_last_error(config: dict[str, Any], arch: str) -> None:
+    with Speakeasy(config=config) as se:
+        code = se.load_shellcode(data=b"\xcc" * 0x1000, arch=arch)
+        out = se.mem_alloc(0x1000)
+        se.mem_write(
+            code,
+            get_last_error_twice_code(
+                arch, get_api(se, "kernel32", "SetLastError"), get_api(se, "kernel32", "GetLastError"), out
+            ),
+        )
+
+        se.run_shellcode(code)
+
+        assert se.get_report().runs[0].error is None
+        assert struct.unpack("<3I", se.mem_read(out, 12)) == (0x1234, 0x1234, 0x1234)
+
+
 def test_a_file_created_by_a_relative_path_is_found_again(strict_fs_emu: Speakeasy) -> None:
     se = strict_fs_emu
     name = alloc(se, b"out.txt\x00")
