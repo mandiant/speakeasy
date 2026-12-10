@@ -22,6 +22,9 @@ API_ENTRY_OFFSET = 16
 API_DATA_SIZE = 0x100
 API_DYNAMIC_SIZE = 0x10000
 SYNTHETIC_ORDINAL_BASE = 0xC000
+# Only these synthetic modules keep the forwarder strings of their manifest. In the other modules, a
+# forwarded export such as kernel32!HeapAlloc runs the handler of its own module.
+FORWARDING_MODULES = frozenset({"wsock32"})
 
 
 @dataclass(frozen=True)
@@ -286,7 +289,11 @@ class ApiModuleLoader:
         manifest = get_export_manifest(self._name.lower(), arch_name)
         physical_exports: list[ApiExportSpec] | None = None
         if manifest is not None:
-            physical_exports = [ApiExportSpec(e.name, e.ordinal, kind(e.name, e.kind)) for e in manifest.exports]
+            forwarding = self._name.lower() in FORWARDING_MODULES
+            physical_exports = [
+                ApiExportSpec(e.name, e.ordinal, kind(e.name, e.kind), e.forwarder if forwarding else None)
+                for e in manifest.exports
+            ]
         elif (ordinal_names := get_ordinal_names(self._name.lower(), arch_name)) is not None:
             physical_exports = [ApiExportSpec(e.name, e.ordinal, kind(e.name, e.kind)) for e in ordinal_names.names]
         if physical_exports is not None:

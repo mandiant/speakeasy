@@ -4140,7 +4140,8 @@ class WindowsEmulator(BinaryEmulator):
                 logger.warning("failed to load %s: %s", mod_name, error)
                 return 0
         elif module is None:
-            known = self.get_native_module_path(name) or self.api.load_api_handler(name)
+            known = self.get_native_module_path(name)
+            known = known or any(self.api.load_api_handler(host) for host in winemu.get_dll_hosts(name))
             known = known or self.get_signature_db().get_functions(name, self._get_signature_arch())
             if not known and not self.config.modules.stubs:
                 return 0

@@ -16,7 +16,9 @@ The files were extracted once with `pefile`, from every PE file in those directo
 
 There are no files for the CRT modules other than `msvcrt` (`ucrtbase`, `vcruntime*`, `msvcp*`, `msvcr*`, `crtdll`). Speakeasy maps those names to `msvcrt` before it looks for a manifest.
 
-Speakeasy also maps `wsock32` to `ws2_32` and `sspicli` to `secur32` before it looks for a manifest, so it does not build a module from their files. These DLLs number their exports differently from `ws2_32` and `secur32`. For an import by ordinal from `wsock32` or `sspicli`, speakeasy gets the name from the file of that DLL and looks up this name in `ws2_32` or `secur32`.
+Speakeasy also maps `sspicli` to `secur32` before it looks for a manifest, so it does not build a module from the `sspicli` files. The two DLLs number their exports differently. For an import by ordinal from `sspicli`, speakeasy gets the name from the `sspicli` file and looks up this name in `secur32`.
+
+Speakeasy writes the forwarder strings into the synthetic module only for `wsock32`. For the other files, a forwarded export is an export of the module itself. See `doc/unified-api-addresses.md`.
 
 There is no generator script. To add or correct a module, edit its file or write a new one with the same format:
 

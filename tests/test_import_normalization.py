@@ -36,6 +36,7 @@ def has_handler(se: Speakeasy, dll: str, name: str) -> bool:
         ("ext-ms-win-session-wtsapi32-l1-1-0", "WTSFreeMemory"),
         ("sspicli", "GetUserNameExW"),
         ("wsock32", "connect"),
+        ("wsock32", "recv"),
         ("kernelbase", "EncodePointer"),
         ("msi", "MsiDatabaseMergeA"),
         ("msi", "ordinal_29"),

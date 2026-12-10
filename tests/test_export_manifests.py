@@ -16,7 +16,7 @@ from speakeasy.windows.export_manifest import (
     get_ordinal_names,
 )
 from speakeasy.winenv.api.winapi import autoload_api_handlers
-from tests.handler_harness import call
+from tests.handler_harness import alloc, call
 from tests.pe_builder import build_pe
 
 MANIFEST_PATHS = sorted(MANIFEST_ROOT.glob("*/*.json"))
@@ -65,8 +65,8 @@ def test_ordinal_of_a_module_without_known_ordinals_binds_to_no_named_export(con
     assert symbol == ("tapi32", "ordinal_1")
 
 
-def test_ordinal_import_from_a_dll_with_a_host_uses_the_ordinals_of_the_dll(config):
-    """wsock32 uses the ws2_32 handlers, but wsock32 #11 is inet_ntoa and ws2_32 #11 is inet_addr."""
+def test_ordinal_import_from_wsock32_uses_the_wsock32_ordinals(config):
+    """wsock32 #11 is inet_ntoa and forwards to ws2_32, where #11 is inet_addr."""
 
     def text(base, iat):
         code = b"\x68" + struct.pack("<I", 0x0100007F)
@@ -80,6 +80,13 @@ def test_ordinal_import_from_a_dll_with_a_host_uses_the_ordinals_of_the_dll(conf
         assert se.get_report().runs[0].error is None
         result = int.from_bytes(se.mem_read(module.base + 0x2000, 4), "little")
         assert se.read_mem_string(result, 1) == "127.0.0.1"
+
+
+def test_get_proc_address_by_ordinal_on_wsock32_uses_the_wsock32_ordinals(started):
+    """wsock32 #11 is inet_ntoa and forwards to ws2_32, where #11 is inet_addr."""
+    hmod = call(started, "kernel32", "LoadLibraryA", [alloc(started, b"wsock32.dll\0")])[0]
+    address = call(started, "kernel32", "GetProcAddress", [hmod, 11])[0]
+    assert started.get_symbols()[address] == ("ws2_32", "inet_ntoa")
 
 
 def test_ordinal_import_from_a_dll_with_a_host_and_no_known_ordinals_binds_to_no_named_export(started):
