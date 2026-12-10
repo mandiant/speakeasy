@@ -2206,6 +2206,7 @@ class WindowsEmulator(BinaryEmulator):
             tag=f"emu.module.{image.name}",
             process=self.get_current_process() if self.is_kernel_mode else None,
             dep=dep,
+            protections=self._get_section_protections(image),
         )
         if not requested_base:
             image = relocate_image(image, base)
@@ -2242,28 +2243,6 @@ class WindowsEmulator(BinaryEmulator):
             if entry.export.kind == "data":
                 self._initialize_api_data(entry)
 
-        if image.sections and image.module_type != "shellcode":
-            first_rva = min(section.virtual_address for section in image.sections)
-            if first_rva:
-                self.mem_protect(
-                    mod.base, (first_rva + self.page_size - 1) & ~(self.page_size - 1), common.PERM_MEM_READ, dep=dep
-                )
-            page_perms: dict[int, int] = {}
-            for section in image.sections:
-                start = (mod.base + section.virtual_address) & ~(self.page_size - 1)
-                end = (mod.base + section.virtual_address + section.virtual_size + self.page_size - 1) & ~(
-                    self.page_size - 1
-                )
-                # Sections can be smaller than a page, and two sections can share a page. Merge the
-                # permissions of each page, so that a small read-only section does not remove the
-                # write or execute permission of an earlier section on the same page.
-                for page in range(start, end, self.page_size):
-                    page_perms[page] = page_perms.get(page, 0) | section.perms
-            # Each mem_protect call of Unicorn splits a region, and the cost of a call grows with the
-            # number of regions. So protect each range of adjacent pages with equal perms in one call.
-            for start, length, perms in get_page_protection_runs(page_perms, self.page_size):
-                self.mem_protect(start, length, perms, dep=dep)
-
         if image.source in ("guest_pe", "guest_shellcode") and self.profiler and self.config.memory.strings:
             mod.loaded_data = bytes(self.mem_read(mod.base, mod.image_size))
             if image.regions:
@@ -2276,6 +2255,27 @@ class WindowsEmulator(BinaryEmulator):
             self.module_loader.shared_peb_modules.add(mod.base)
         self._add_module_to_current_peb(mod)
         return mod
+
+    def _get_section_protections(self, image) -> list[tuple[int, int, int]]:
+        """Get the (offset, size, perms) parts of an image map. The headers are read-only."""
+        if not image.sections or image.module_type == "shellcode":
+            return []
+        page_mask = self.page_size - 1
+        protections = []
+        first_rva = min(section.virtual_address for section in image.sections)
+        if first_rva:
+            protections.append((0, (first_rva + page_mask) & ~page_mask, common.PERM_MEM_READ))
+        page_perms: dict[int, int] = {}
+        for section in image.sections:
+            start = section.virtual_address & ~page_mask
+            end = (section.virtual_address + section.virtual_size + page_mask) & ~page_mask
+            # Sections can be smaller than a page, and two sections can share a page. Merge the
+            # permissions of each page, so that a small read-only section does not remove the
+            # write or execute permission of an earlier section on the same page.
+            for page in range(start, end, self.page_size):
+                page_perms[page] = page_perms.get(page, 0) | section.perms
+        protections += get_page_protection_runs(page_perms, self.page_size)
+        return protections
 
     def get_system_root(self):
         """Get the path of the "SYSTEMROOT" environment variable."""
