@@ -74,9 +74,10 @@ def raise_divide_by_zero(emu: "WindowsEmulator") -> GeneratorHandler:
     Raise STATUS_INTEGER_DIVIDE_BY_ZERO in the caller, as the DIV instruction in a division helper does.
 
     Raises:
-        UnhandledException: if exception dispatch is off, or no guest handler takes the exception.
+        UnhandledException: if exception dispatch is off, the emulator is in kernel mode, or no guest handler takes
+            the exception.
     """
-    if not emu.config.exceptions.dispatch:
+    if emu.is_kernel_mode or not emu.config.exceptions.dispatch:
         # The error has the pc of the API call, the same as when no guest handler takes the exception
         frame = emu.active_api_frame
         pc = frame.call_pc if frame else None

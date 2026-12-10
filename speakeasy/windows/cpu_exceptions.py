@@ -17,6 +17,8 @@ from speakeasy.winenv.defs.nt import ddk
 STATUS_GUARD_PAGE_VIOLATION = 0x80000001
 STATUS_ASSERTION_FAILURE = 0xC0000420
 
+INT_DIVIDE_ERROR = 0x00
+
 # Interrupt gates that user mode can use. Any other `int n` is a general protection fault.
 INT_BREAKPOINT = 0x03
 INT_OVERFLOW = 0x04
@@ -53,7 +55,7 @@ def from_interrupt(intno: int, pc: int, code_bytes: bytes, rax: int, trap_flag: 
     Return None when Windows raises no exception. Then execution continues at
     ``skip_debug_service(pc)``.
     """
-    if intno == 0:  # divide error: pc is at the faulting instruction
+    if intno == INT_DIVIDE_ERROR:  # pc is at the faulting instruction
         return CpuException(ddk.STATUS_INTEGER_DIVIDE_BY_ZERO, pc, pc)
     if intno == 1:
         if not trap_flag and code_bytes == b"\xcd\x01":  # `int 1` is not a user mode gate

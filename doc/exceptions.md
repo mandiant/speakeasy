@@ -49,9 +49,10 @@ When no handler takes an exception, the emulator calls the filter that the
 sample set with `SetUnhandledExceptionFilter`. The filter can continue
 execution. If it does not, or if the sample set no filter, the run ends with the
 error of the exception, as Windows ends the process. An unhandled access violation gives the error
-`invalid_read`, `invalid_write` or `invalid_fetch`. `RaiseException` is
-different: when no handler takes a continuable exception, it returns to its
-caller, so emulation continues.
+`invalid_read`, `invalid_write` or `invalid_fetch`. An unhandled division by
+zero gives `unhandled_interrupt` with interrupt number 0, also when a division
+helper raises it. `RaiseException` is different: when no handler takes a
+continuable exception, it returns to its caller, so emulation continues.
 
 If a fault occurs again and again at one address and the code does not move
 forward, the emulator ends the run after a small number of attempts. It does

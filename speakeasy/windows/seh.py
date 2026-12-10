@@ -20,7 +20,12 @@ import speakeasy.winenv.defs.windows.windows as windefs
 from speakeasy.profiler import GuestCallbackFrame
 from speakeasy.report import ErrorType
 from speakeasy.windows import guest_callbacks, thread_context
-from speakeasy.windows.cpu_exceptions import ACCESS_CODES, STATUS_GUARD_PAGE_VIOLATION, CpuException
+from speakeasy.windows.cpu_exceptions import (
+    ACCESS_CODES,
+    INT_DIVIDE_ERROR,
+    STATUS_GUARD_PAGE_VIOLATION,
+    CpuException,
+)
 from speakeasy.windows.guest_callbacks import GeneratorHandler, GuestCall, Resume
 from speakeasy.winenv.defs.nt import ddk
 
@@ -56,6 +61,8 @@ class UnhandledException(guest_callbacks.CallbackError):
             # Use the error of the fault, the same as when no handler gets the exception
             access_type = ACCESS_TYPES[information[0]]
             super().__init__(ErrorType(f"invalid_{access_type}"), information[1], access_type, pc=pc)
+        elif code == ddk.STATUS_INTEGER_DIVIDE_BY_ZERO:
+            super().__init__(ErrorType.UNHANDLED_INTERRUPT, address, pc=pc, interrupt_num=INT_DIVIDE_ERROR)
         else:
             super().__init__(ErrorType.UNHANDLED_EXCEPTION, address, pc=pc)
         self.code: int = code
