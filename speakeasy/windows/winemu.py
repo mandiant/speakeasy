@@ -31,7 +31,7 @@ from speakeasy.binemu import BinaryEmulator
 from speakeasy.config import parse_start_time
 from speakeasy.errors import FileSystemEmuError, OutOfMemoryError, WindowsEmuError
 from speakeasy.gdb import GdbServer, ResumeAction, StopReason
-from speakeasy.memmgr import MemMap
+from speakeasy.memmgr import MemMap, get_protection_regions
 from speakeasy.profiler import GuestCallbackFrame, MemAccess, Run
 from speakeasy.profiler_events import ApiArg, ApiArgType, EventType, NetTrafficProtocol, NetTrafficType, TracePosition
 from speakeasy.report import AccessType, ApiLoop, Arch, ErrorInfo, ErrorType, FileType, RegionInfo, RunType
@@ -2199,13 +2199,16 @@ class WindowsEmulator(BinaryEmulator):
             self.dep_enabled = is_dep_enabled(image)
         # A synthetic module keeps the protection of its sections, so that a jump into its data faults.
         dep = image.source != "synthetic"
+        # The parts are writable until the loader has written the sections, the stubs and the import
+        # addresses. Unicorn changes the protection of a read-only region before and after each write to it.
+        protections = self._get_section_protections(image)
         base = self.mem_map(
             image.image_size,
             base=base or None,
             tag=f"emu.module.{image.name}",
             process=self.get_current_process() if self.is_kernel_mode else None,
             dep=dep,
-            protections=self._get_section_protections(image),
+            protections=[(offset, size, perms | common.PERM_MEM_WRITE) for offset, size, perms in protections],
         )
         if not requested_base:
             image = relocate_image(image, base)
@@ -2237,6 +2240,11 @@ class WindowsEmulator(BinaryEmulator):
                 continue
             self.mem_write(imp.iat_address, encoded)
             self.module_loader.import_bindings[imp.iat_address] = address
+
+        map_size = (image.image_size + self.page_size - 1) & ~(self.page_size - 1)
+        for start, end, perms in get_protection_regions(map_size, common.PERM_MEM_RWX, protections):
+            if not perms & common.PERM_MEM_WRITE:
+                self.mem_protect(base + start, end - start, perms, dep=dep)
 
         for entry in tuple(self.api_registry.data_entries):
             self._initialize_api_data(entry)
