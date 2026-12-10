@@ -59,6 +59,7 @@ class Socket:
         self.flags: int = flags
         self.connected_host: str = ""
         self.connected_port: int = 0
+        self.local_port: int = 0
         self.curr_packet: BytesIO = BytesIO(b"")
 
     def set_connection_info(self, host, port):
@@ -366,25 +367,38 @@ class NetworkManager:
         self.record_traffic(sock, NetTrafficType.CONNECT, "winsock.connect")
 
     def bind(self, sock, host, port):
-        """Bind a socket to a local address."""
-        sock.set_connection_info(host, port)
-        self.record_traffic(sock, NetTrafficType.BIND, "winsock.bind")
+        """
+        Bind a socket to a local address.
+
+        The ``bind`` event has the local address in place of the peer.
+        """
+        sock.local_port = port
+        if self.emu:
+            self.emu.record_network_event(
+                host, port, typ=NetTrafficType.BIND, proto=sock.get_protocol(), method="winsock.bind"
+            )
 
     def accept(self, sock):
         """
         Accept a connection on a listening socket, and return the new socket.
 
-        The peer has the default address of the config, or 127.0.0.1.
+        The peer has the default address of the config, or 127.0.0.1, and the local port of the
+        listening socket.
         """
         new_sock = self.new_socket(sock.family, sock.type, sock.protocol, 0)
-        new_sock.set_connection_info(self.get_address("default") or "127.0.0.1", sock.connected_port)
+        new_sock.set_connection_info(self.get_address("default") or "127.0.0.1", sock.local_port)
         self.record_traffic(new_sock, NetTrafficType.ACCEPT, "winsock.accept")
         return new_sock
 
     def recv(self, sock, size, peek=False):
-        """Get the next data that a socket receives."""
+        """
+        Get the next data that a socket receives.
+
+        Record a ``data_in`` event only for data that is not empty.
+        """
         data = sock.get_recv_data(size, peek)
-        self.record_traffic(sock, NetTrafficType.DATA_IN, "winsock.recv", data=data)
+        if data:
+            self.record_traffic(sock, NetTrafficType.DATA_IN, "winsock.recv", data=data)
         return data
 
     def send(self, sock, data):

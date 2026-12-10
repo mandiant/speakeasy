@@ -1878,12 +1878,12 @@
           "type": "string"
         },
         "server": {
-          "description": "Host name or IP address of the socket peer.",
+          "description": "Host name or IP address of the socket peer. For a ``bind`` event, the local address.",
           "title": "Server",
           "type": "string"
         },
         "port": {
-          "description": "Port of the socket peer.",
+          "description": "Port of the socket peer. For a ``bind`` event, the local port.",
           "title": "Port",
           "type": "integer"
         },

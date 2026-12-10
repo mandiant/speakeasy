@@ -609,8 +609,10 @@ class NetTrafficEvent(Event):
     event: Literal[EventType.NET_TRAFFIC] = Field(
         default=EventType.NET_TRAFFIC, description="Event type of a socket operation."
     )
-    server: str = Field(description="Host name or IP address of the socket peer.")
-    port: int = Field(description="Port of the socket peer.")
+    server: str = Field(
+        description="Host name or IP address of the socket peer. For a ``bind`` event, the local address."
+    )
+    port: int = Field(description="Port of the socket peer. For a ``bind`` event, the local port.")
     proto: NetTrafficProtocol = Field(
         description="Protocol of the socket type: ``tcp``, ``udp``, ``raw``, or ``unknown`` for another socket type."
     )

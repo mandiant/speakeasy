@@ -462,6 +462,38 @@ def test_recvfrom_fails_with_would_block_after_the_queued_data(dll_emu: Speakeas
     assert call(dll_emu, "ws2_32", "WSAGetLastError", [])[0] == 10035
 
 
+def test_recv_without_data_adds_no_data_in_event(dll_emu: Speakeasy) -> None:
+    start_process(dll_emu)
+    stager = (Path(speakeasy.__file__).parent / "resources" / "web" / "stager.bin").read_bytes()
+    s, _ = call(dll_emu, "ws2_32", "socket", [2, 2, 17])
+    buf = alloc(dll_emu, b"\x00" * (len(stager) + 0x10))
+    assert call(dll_emu, "ws2_32", "recv", [s, buf, len(stager) + 0x10, 0])[0] == len(stager)
+    assert call(dll_emu, "ws2_32", "recv", [s, buf, 0x10, 0])[0] == 0
+    assert call(dll_emu, "ws2_32", "recvfrom", [s, buf, 0x10, 0, 0, 0])[0] == 0xFFFFFFFF
+    events = [e for e in dll_emu.emu.get_current_run().events if e.event == "net_traffic"]
+    assert [e.type for e in events] == ["data_in"]
+
+
+def test_bind_keeps_the_socket_without_a_peer(dll_emu: Speakeasy) -> None:
+    start_process(dll_emu)
+    stager = (Path(speakeasy.__file__).parent / "resources" / "web" / "stager.bin").read_bytes()
+    s, _ = call(dll_emu, "ws2_32", "socket", [2, 2, 17])
+    local = alloc(dll_emu, struct.pack("<H", 2) + struct.pack(">H", 53) + bytes([127, 0, 0, 1]) + b"\x00" * 8)
+    assert call(dll_emu, "ws2_32", "bind", [s, local, 16])[0] == 0
+
+    name = alloc(dll_emu, b"\xcc" * 16)
+    name_len = alloc(dll_emu, struct.pack("<I", 16))
+    assert call(dll_emu, "ws2_32", "getpeername", [s, name, name_len])[0] == 0xFFFFFFFF
+    assert call(dll_emu, "ws2_32", "WSAGetLastError", [])[0] == 10057
+
+    buf = alloc(dll_emu, b"\x00" * len(stager))
+    assert call(dll_emu, "ws2_32", "recvfrom", [s, buf, len(stager), 0, name, name_len])[0] == len(stager)
+    assert dll_emu.mem_read(name + 4, 4) == bytes([10, 1, 2, 3])
+
+    events = [e for e in dll_emu.emu.get_current_run().events if e.event == "net_traffic"]
+    assert [(e.type, e.server, e.port) for e in events] == [("bind", "127.0.0.1", 53), ("data_in", "", 0)]
+
+
 @pytest.mark.parametrize("level", [101, 102])
 def test_net_wksta_get_info_keeps_the_lanroot(dll_emu: Speakeasy, level: int) -> None:
     out = alloc(dll_emu, b"\x00" * 4)
