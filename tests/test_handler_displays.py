@@ -8,7 +8,7 @@ import pytest
 
 from speakeasy import Speakeasy
 from speakeasy.winenv.defs.nt import ddk
-from tests.handler_harness import alloc, call, load_emu, object_attributes, unicode_string
+from tests.handler_harness import alloc, call, load_emu, object_attributes, start_process, unicode_string
 from tests.test_user32_handlers import load_string_table_sample
 
 
@@ -134,6 +134,7 @@ def test_zw_query_value_key_accepts_a_null_value_name(driver_emu: Speakeasy) -> 
 
 
 def test_crypt_create_hash_rejects_an_unknown_algid(dll_emu: Speakeasy) -> None:
+    start_process(dll_emu)
     ph_hash = alloc(dll_emu, b"\x00" * 4)
     rv, displays = call(dll_emu, "advapi32", "CryptCreateHash", [1, 0x1234, 0, 0, ph_hash])
     assert rv == 0
@@ -151,6 +152,7 @@ def test_crypt_create_hash_shows_a_known_algid(dll_emu: Speakeasy) -> None:
 
 
 def test_win_http_query_headers_shows_the_info_level(dll_emu: Speakeasy) -> None:
+    start_process(dll_emu)
     buf = alloc(dll_emu, b"\x00" * 64)
     buf_len = alloc(dll_emu, struct.pack("<I", 64))
     index = alloc(dll_emu, b"\x00" * 4)
@@ -182,6 +184,7 @@ def test_win_http_query_status_code_as_number(dll_emu: Speakeasy) -> None:
 
 
 def test_win_http_query_status_code_small_buffer(dll_emu: Speakeasy) -> None:
+    start_process(dll_emu)
     rv, buf, length = _query_status_code(dll_emu, 19, 4)
     assert rv == 0
     assert buf == b"\xcc" * 16
@@ -189,6 +192,7 @@ def test_win_http_query_status_code_small_buffer(dll_emu: Speakeasy) -> None:
 
 
 def test_win_http_query_status_code_null_buffer_gives_size(dll_emu: Speakeasy) -> None:
+    start_process(dll_emu)
     buf_len = alloc(dll_emu, struct.pack("<I", 0))
     rv, _ = call(dll_emu, "winhttp", "WinHttpQueryHeaders", [1, 19, 0, 0, buf_len, 0])
     assert rv == 0
@@ -573,6 +577,7 @@ def test_get_computer_name_copies_the_host(dll_emu: Speakeasy, api: str, argv: l
     ],
 )
 def test_get_computer_name_small_buffer(dll_emu: Speakeasy, api: str, argv: list[int]) -> None:
+    start_process(dll_emu)
     host = dll_emu.emu.config.system.hostname
     buf = alloc(dll_emu, b"\xcc" * 4)
     size = alloc(dll_emu, len(host).to_bytes(4, "little"))
@@ -605,6 +610,7 @@ def test_find_volume_shows_the_volume_names(dll_emu: Speakeasy) -> None:
 
 
 def test_register_service_ctrl_handler_ex_returns_a_handle(dll_emu: Speakeasy) -> None:
+    start_process(dll_emu)
     name = alloc(dll_emu, b"svc\x00")
     rv, _ = call(dll_emu, "advapi32", "RegisterServiceCtrlHandlerExA", [name, 0x401000, 0])
     assert rv != 0

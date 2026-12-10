@@ -247,7 +247,7 @@ class Ws2_32(api.ApiHandler):
         """
         int WSAGetLastError();
         """
-        return emu.get_last_error() or 0
+        return emu.get_last_error()
 
     @apihook("gethostname", argc=2, ordinal=57)
     def gethostname(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):

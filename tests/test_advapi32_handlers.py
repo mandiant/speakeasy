@@ -781,6 +781,7 @@ def _rc4(key: bytes, data: bytes) -> bytes:
 def test_crypt_derive_key_rc4(
     dll_emu: Speakeasy, algid: int, hasher: Callable[[bytes], Any], flags: int, key: Callable[[bytes], bytes]
 ) -> None:
+    start_process(dll_emu)
     plaintext = b"hello world!"
     ciphertext = _rc4(key(hasher(b"secret").digest()), plaintext)
     assert _derive_and_decrypt(dll_emu, algid, flags, ciphertext) == plaintext
@@ -819,6 +820,7 @@ def test_crypt_get_hash_param_returns_the_hash(dll_emu: Speakeasy, algid: int, h
 
 
 def test_crypt_hash_data_accepts_empty_data(dll_emu: Speakeasy) -> None:
+    start_process(dll_emu)
     hhash = _hash(dll_emu, 0x8003, b"")
     buf = alloc(dll_emu, b"\xcc" * 16)
     size = alloc(dll_emu, struct.pack("<I", 16))
@@ -968,6 +970,7 @@ def _read_data_blob(se: Speakeasy, addr: int) -> bytes:
 @pytest.mark.parametrize("emu_fixture", ["dll_emu", "dll64_emu"])
 def test_crypt_protect_data_round_trips_with_the_description(emu_fixture: str, request: pytest.FixtureRequest) -> None:
     se: Speakeasy = request.getfixturevalue(emu_fixture)
+    start_process(se)
     ptr_size = se.emu.get_ptr_size()
     secret = bytes(range(32))
     protected = alloc(se, b"\x00" * 16)
@@ -1185,6 +1188,7 @@ def test_reg_close_key_makes_the_handle_invalid(dll_emu: Speakeasy) -> None:
 
 @pytest.mark.parametrize("control_set", [b"CurrentControlSet", b"ControlSet001"])
 def test_create_service_creates_the_service_key(dll_emu: Speakeasy, control_set: bytes) -> None:
+    start_process(dll_emu)
     scm = call(dll_emu, "advapi32", "OpenSCManagerA", [0, 0, 0xF003F])[0]
     name = alloc(dll_emu, b"Irmon\x00")
     path = alloc(dll_emu, b"C:\\svc.exe\x00")
@@ -1238,6 +1242,7 @@ def test_reg_create_key_ex_and_reg_open_key_ex_record_the_disposition_and_access
 
 
 def test_close_service_handle_does_not_free_guest_memory(dll_emu: Speakeasy) -> None:
+    start_process(dll_emu)
     data = alloc(dll_emu, b"keep this data")
     mm = dll_emu.emu.get_address_map(data)
 

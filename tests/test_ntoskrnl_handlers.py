@@ -607,6 +607,7 @@ def io_status(se: Speakeasy, addr: int) -> tuple[int, int]:
 
 
 def test_nt_write_and_read_file_fill_the_io_status_block(dll64_emu: Speakeasy) -> None:
+    start_process(dll64_emu)
     se = dll64_emu
     path = alloc(se, b"C:\\Windows\\Temp\\nt_io.bin\0")
     handle = call(se, "kernel32", "CreateFileA", [path, 0xC0000000, 0, 0, 2, 0x80, 0])[0]

@@ -356,7 +356,6 @@ class Thread(KernelObject):
         self.fls: list[int] = []
         self.suspend_count: int = 0
         self.token: Token = Token(self.emu)
-        self.last_error: int = 0
         self.stack_base: int = stack_base
         self.stack_commit: int = stack_commit
         self.exit_code: int | None = None

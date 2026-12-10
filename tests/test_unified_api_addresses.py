@@ -7,7 +7,7 @@ import pytest
 import unicorn as uc
 
 from speakeasy.windows.api_image import ApiExportSpec, build_api_image
-from tests.handler_harness import alloc, call, load_emu
+from tests.handler_harness import alloc, call, load_emu, start_process
 
 TEST_BINS = {4: "dll_test_x86.dll.xz", 8: "dll_test_x64.dll.xz"}
 
@@ -80,6 +80,7 @@ def test_eat_and_resolvers_share_one_entry(api_emu):
 
 
 def test_missing_known_export_fails_both_resolvers(dll_emu):
+    start_process(dll_emu)
     kernel32 = module_handle(dll_emu, "kernel32.dll")
     assert get_proc_address(dll_emu, kernel32, "NotARealKernel32Export") == 0
     output = alloc(dll_emu, b"\0" * 4)
@@ -106,6 +107,7 @@ def test_unknown_module_entries_are_stable_and_leave_pe_unchanged(placeholder_em
 
 
 def test_forwarders_resolve_to_destination_and_keep_eat_strings(dll_emu):
+    start_process(dll_emu)
     emu = dll_emu.emu
     base, _ = emu.get_valid_ranges(0x20000, addr=0x63000000)
     module = dll_emu.load_image(
