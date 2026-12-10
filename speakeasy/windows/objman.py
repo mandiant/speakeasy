@@ -465,6 +465,8 @@ class Process(KernelObject):
         self.pe_data: bytes | None = None
         self.is_modified: bool = False
         self.veh_handlers: list[int] = []
+        self.next_tls_index: int = 0
+        self.next_fls_index: int = 0
         self.unhandled_exception_filter: int = 0
         # RtlAddFunctionTable and RtlInstallFunctionTableCallback add unwind data for code outside the images.
         self.function_tables: list[unwind.FunctionTable] = []
