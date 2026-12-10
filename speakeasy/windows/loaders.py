@@ -205,8 +205,9 @@ def relocate_image(image: LoadedImage, base: int) -> LoadedImage:
     delta = base - image.image_base
     if delta and image.relocations is None:
         raise ValueError("Cannot rebase a guest PE without valid relocation data")
-    data = [bytearray(region.data) for region in image.regions]
+    data = [bytes(region.data) for region in image.regions]
     if delta:
+        buffers = [bytearray(region.data) for region in image.regions]
         regions = sorted(range(len(image.regions)), key=lambda i: image.regions[i].base)
         starts = [image.regions[i].base for i in regions]
         for relocation in image.relocations or ():
@@ -218,14 +219,15 @@ def relocate_image(image: LoadedImage, base: int) -> LoadedImage:
             position = bisect_right(starts, relocation.rva) - 1
             if position < 0 or relocation.rva + size > image.image_size:
                 raise ValueError("Base relocation lies outside the image")
-            buffer = data[regions[position]]
+            buffer = buffers[regions[position]]
             offset = relocation.rva - starts[position]
             # The part of the image after the data of the file is zeros.
             buffer.extend(bytes(max(0, offset + size - len(buffer))))
             value = int.from_bytes(buffer[offset : offset + size], "little") + delta
             buffer[offset : offset + size] = (value & ((1 << (8 * size)) - 1)).to_bytes(size, "little")
         if starts and starts[0] == 0:
-            _write_image_base(image, data[regions[0]], base)
+            _write_image_base(image, buffers[regions[0]], base)
+        data = [bytes(buffer) for buffer in buffers]
     resource_directory = image.resource_directory
     if resource_directory is not None:
         resource_directory = (base + resource_directory[0], resource_directory[1])
@@ -233,11 +235,11 @@ def relocate_image(image: LoadedImage, base: int) -> LoadedImage:
         image,
         image_base=base,
         regions=[
-            MemoryRegion(base + region.base, bytes(buffer), region.name, region.perms)
+            MemoryRegion(base + region.base, buffer, region.name, region.perms)
             for region, buffer in zip(image.regions, data)
         ],
         imports=[replace(entry, iat_address=base + entry.iat_address) for entry in image.imports],
-        exports=[replace(entry, address=base + entry.address) for entry in image.exports],
+        exports=[ExportEntry(e.name, base + e.address, e.ordinal, e.kind, e.forwarder) for e in image.exports],
         entry_points=[base + rva for rva in image.entry_points],
         tls_callbacks=[base + rva for rva in image.tls_callbacks],
         tls_directory=None if image.tls_directory is None else base + image.tls_directory,
