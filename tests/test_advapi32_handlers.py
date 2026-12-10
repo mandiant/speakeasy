@@ -73,6 +73,45 @@ def test_reg_enum_key_uses_the_buffer_size(dll_emu: Speakeasy) -> None:
     assert rv == windefs.ERROR_MORE_DATA
 
 
+@pytest.mark.parametrize("api, encoding", [("RegEnumValueA", "utf-8"), ("RegEnumValueW", "utf-16le")])
+def test_reg_enum_value_returns_each_value_then_no_more_items(dll_emu: Speakeasy, api: str, encoding: str) -> None:
+    hkey = _create_key(dll_emu, HKEY_CURRENT_USER, b"Software\\Foo")
+    text = b"payload\x00"
+    rv, _ = call(
+        dll_emu,
+        "advapi32",
+        "RegSetValueExA",
+        [hkey, alloc(dll_emu, b"Path\x00"), 0, REG_SZ, alloc(dll_emu, text), len(text)],
+    )
+    assert rv == windefs.ERROR_SUCCESS
+    number = struct.pack("<I", 7)
+    rv, _ = call(
+        dll_emu,
+        "advapi32",
+        "RegSetValueExA",
+        [hkey, alloc(dll_emu, b"Count\x00"), 0, REG_DWORD, alloc(dll_emu, number), len(number)],
+    )
+    assert rv == windefs.ERROR_SUCCESS
+
+    name = alloc(dll_emu, b"\xcc" * 64)
+    cch = alloc(dll_emu, b"\x00" * 4)
+    vtype = alloc(dll_emu, b"\x00" * 4)
+    data = alloc(dll_emu, b"\xcc" * 64)
+    size = alloc(dll_emu, b"\x00" * 4)
+    found = []
+    for index in range(3):
+        dll_emu.mem_write(cch, struct.pack("<I", 32))
+        dll_emu.mem_write(size, struct.pack("<I", 64))
+        rv, _ = call(dll_emu, "advapi32", api, [hkey, index, name, cch, 0, vtype, data, size])
+        if rv != windefs.ERROR_SUCCESS:
+            break
+        value_name = dll_emu.mem_read(name, _dword(dll_emu, cch) * len("a".encode(encoding))).decode(encoding)
+        found.append((value_name, _dword(dll_emu, vtype), dll_emu.mem_read(data, _dword(dll_emu, size))))
+
+    expected_text = "payload\x00".encode(encoding)
+    assert (rv, found) == (windefs.ERROR_NO_MORE_ITEMS, [("Path", REG_SZ, expected_text), ("Count", REG_DWORD, number)])
+
+
 def test_get_subkeys_lists_each_child_once() -> None:
     table = HandleTable(HandleAllocator(), release=lambda obj: None)
     regman = RegistryManager(lambda: table)
