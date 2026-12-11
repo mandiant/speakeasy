@@ -14,6 +14,15 @@ def test_strings_in_a_large_zero_filled_heap_block_keep_their_offsets(dll_emu: S
     assert (0x3000000, "wide-needle") in unicode
 
 
+def test_a_wide_string_that_ends_at_a_page_before_a_zero_page_keeps_its_last_character(dll_emu: Speakeasy) -> None:
+    emu = dll_emu.emu
+    base = emu.mem_map(0x3000, tag="api.heap.test")
+    text = "wide-at-end".encode("utf-16le")[:-1]
+    emu.mem_write(base + 0x1000 - len(text), text)
+    _, unicode = emu.get_mem_strings()
+    assert (0x1000 - len(text), "wide-at-end") in unicode
+
+
 def test_a_string_that_repeats_part_of_an_earlier_string_gets_its_own_offset(dll_emu: Speakeasy) -> None:
     emu = dll_emu.emu
     assert emu.get_ansi_strings(b"ABCDABCD\x00ABCD") == [(0, "ABCDABCD"), (9, "ABCD")]
