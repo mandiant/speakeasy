@@ -176,6 +176,7 @@ def test_public_unknown_iat_call_uses_four_argument_stub(architecture, always_ex
             assert api_names(entry) == [f"kernel32.{unknown}"]
 
 
+@pytest.mark.fast
 def test_shfolder_iat_call_runs_the_shell32_handler():
     def text(base, iat):
         buf = struct.pack("<I", base + 0x2000)
@@ -459,7 +460,7 @@ def test_report_clock_covers_every_start_of_the_run_queue():
     with Speakeasy(config=configured()) as se:
 
         def tick(emu, name, original, args):
-            time.sleep(0.3)
+            time.sleep(0.05)
             return 7
 
         se.add_api_hook(tick, "kernel32", "GetTickCount", argc=0)
@@ -470,7 +471,7 @@ def test_report_clock_covers_every_start_of_the_run_queue():
         report = se.get_report()
 
     assert int(before) <= report.timestamp <= int(before) + 1
-    assert report.emulation_total_runtime >= 0.6
+    assert report.emulation_total_runtime >= 0.1
 
 
 @pytest.mark.parametrize("accesses", [False, True])
