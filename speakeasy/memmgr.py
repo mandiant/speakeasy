@@ -337,6 +337,10 @@ class MemoryManager:
         """Get the mapped regions of the engine."""
         return self.emu_eng.mem_regions()
 
+    def get_mem_region(self, address: int) -> tuple[int, int, int] | None:
+        """Get the (begin, end, perms) of the engine region that holds ``address``, or ``None``."""
+        return self.emu_eng.get_region(address)
+
     def get_valid_ranges(self, size: int, addr: int | None = None, *, alignment: int | None = None) -> tuple[int, int]:
         """
         Get the first free range at or after ``addr`` that has no mapped or reserved page.
@@ -367,7 +371,7 @@ class MemoryManager:
             total += page_size - (total % page_size)
 
         # The ranges start on a page boundary. The end of an engine region is its last byte.
-        ranges = [(start, end + 1) for start, end, _ in self.get_mem_regions()]
+        ranges = [(start, end + 1) for start, end, _ in self.emu_eng.mem_regions(base)]
         ranges += [(r.base, r.base + -(-r.size // page_size) * page_size) for r in self.mem_reserves]
         ranges.sort()
 

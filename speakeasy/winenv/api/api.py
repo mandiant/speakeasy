@@ -448,8 +448,8 @@ class ApiHandler:
         if page in emu.guard_pages:
             return self.emu_perms_to_win_perms(emu.guard_pages[page]) | PAGE_PROTECTION_FLAGS.PAGE_GUARD
         uc_to_perms = {native: perms for perms, native in emu.emu_eng.perms.items()}
-        regions = emu.get_mem_regions()
-        perms = next((uc_to_perms[p] for start, end, p in regions if start <= address <= end), common.PERM_MEM_NONE)
+        region = emu.get_mem_region(address)
+        perms = uc_to_perms[region[2]] if region else common.PERM_MEM_NONE
         return self.emu_perms_to_win_perms(perms)
 
     def mem_reserve(self, size, base=None, tag=None):
