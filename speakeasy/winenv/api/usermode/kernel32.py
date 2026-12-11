@@ -1491,10 +1491,9 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             return mbi.sizeof()
 
         base, size = mm.base, mm.size
-        for begin, end, _ in emu.get_mem_regions():
-            if begin <= lpAddress <= end:
-                base, size = begin, end + 1 - begin
-                break
+        region = emu.get_mem_region(lpAddress)
+        if region:
+            base, size = region[0], region[1] + 1 - region[0]
         mbi.BaseAddress = base
         mbi.AllocationBase = mm.base
         mbi.AllocationProtect = self.emu_perms_to_win_perms(mm.prot)

@@ -3359,13 +3359,12 @@ class WindowsEmulator(BinaryEmulator):
     def _get_writable_size(self, addr: int, size: int) -> int:
         """Get the number of bytes at ``addr``, up to ``size``, that the guest can write without a fault."""
         write = self.emu_eng.perms[common.PERM_MEM_WRITE]
-        regions = self.get_mem_regions()
         end = addr
         while end < addr + size:
-            last = next((last for first, last, perms in regions if first <= end <= last and perms & write), None)
-            if last is None:
+            region = self.get_mem_region(end)
+            if region is None or not region[2] & write:
                 break
-            end = last + 1
+            end = region[1] + 1
         return min(end, addr + size) - addr
 
     def _zero_fill_out_params(self, sig: sigdb.FuncSig, values: list[int], ptr_size: int) -> None:
@@ -4015,7 +4014,9 @@ class WindowsEmulator(BinaryEmulator):
             if module is not None and module._image.source == "guest_pe":
                 # A change of protection while Unicorn handles this fetch can make
                 # the current translation incorrect. Change the protection after Unicorn stops.
-                native_perms = next(perms for start, end, perms in self.get_mem_regions() if start <= address <= end)
+                region = self.get_mem_region(address)
+                assert region is not None
+                native_perms = region[2]
                 perms = next(perms for perms, native in self.emu_eng.perms.items() if native == native_perms)
                 page = address & ~(self.page_size - 1)
                 self._record_exit(ExecRecovery(page, perms | common.PERM_MEM_EXEC))

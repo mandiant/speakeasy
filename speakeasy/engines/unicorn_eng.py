@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import bisect
 import ctypes as ct
 import functools
-import struct
 
 import unicorn as uc
 import unicorn.x86_const as u
@@ -18,7 +18,6 @@ from unicorn.unicorn_py3.unicorn import (
 from unicorn.unicorn_py3.unicorn import (
     HOOK_MEM_INVALID_CFUNC as UC_HOOK_MEM_INVALID_CB,
 )
-from unicorn.unicorn_py3.unicorn import uc_mem_region
 from unicorn.unicorn_py3.unicorn import uclib as _uc
 
 from speakeasy import common
@@ -37,8 +36,6 @@ UC_HOOK_INSN_SYSCALL_CB = ct.CFUNCTYPE(None, uc_engine, ct.c_void_p)
 UC_HOOK_INSN_CPUID_CB = ct.CFUNCTYPE(ct.c_int, uc_engine, ct.c_void_p)
 CPUID_HYPERVISOR_PRESENT = 1 << 31
 hook_id = uc_hook_h()
-# The layout of the uc_mem_region array that uc_mem_regions returns: begin, end, perms.
-MEM_REGION = struct.Struct("=QQI4x")
 
 
 @functools.cache
@@ -121,11 +118,18 @@ class EmuEngine:
         # Unicorn can call a removed hook until the current block ends, so keep the callbacks of the hooks that
         # hook_remove removed until emu_start returns.
         self._removed_callbacks: list[ct._CFunctionType] = []
-        # The Unicorn regions change only through the map methods of this class, which clear this copy.
-        self._regions: tuple[tuple[int, int, int], ...] | None = None
         # Unicorn translates code and fills its TLB only in emu_start. Before the first start, nothing is to drop.
         self._started: bool = False
         self.timer: StartTimer = StartTimer(self.stop)
+        # A sorted copy of the Unicorn regions as (begin, end, perms), with ``end`` inclusive, and their begin
+        # addresses for bisect. Speakeasy asks for the regions often, for example to find a free range or to get the
+        # protection of an address, and ``Uc.mem_regions`` makes one ctypes object for each region. Only mem_map,
+        # mem_unmap and mem_protect of this class change the Unicorn regions, and they change the copy in the same
+        # way as Unicorn: a map adds one region, and an unmap or a protect first splits the regions at the two ends
+        # of its range. Code that calls the map methods of ``Uc`` directly makes the copy incorrect. A test compares
+        # the copy with ``Uc.mem_regions``.
+        self._regions: list[tuple[int, int, int]] = []
+        self._begins: list[int] = []
 
         self.regs: dict[int, int] = {
             arch.X86_REG_EAX: u.UC_X86_REG_EAX,
@@ -230,7 +234,8 @@ class EmuEngine:
             raise EngineError("Invalid bitness")
 
         self.emu = uc.Uc(_arch, _mode)
-        self._regions = None
+        self._regions = []
+        self._begins = []
         self._started = False
         self.mode = _mode
         # A probe creates a Unicorn instance, and that can make a running start with a timeout
@@ -259,31 +264,49 @@ class EmuEngine:
         """Map memory in the engine."""
         assert self.emu is not None
         perm = self.perms.get(perms, uc.UC_PROT_ALL)
-        self._regions = None
-        return self.emu.mem_map(base, size, perm)
+        result = self.emu.mem_map(base, size, perm)
+        i = bisect.bisect_left(self._begins, base)
+        self._regions.insert(i, (base, base + size - 1, perm))
+        self._begins.insert(i, base)
+        return result
 
     def mem_unmap(self, addr, size):
         """Unmap memory in the engine."""
         assert self.emu is not None
-        self._regions = None
-        return self.emu.mem_unmap(addr, size)
+        result = self.emu.mem_unmap(addr, size)
+        first, last = self._split_regions(addr, size)
+        del self._regions[first:last]
+        del self._begins[first:last]
+        return result
 
-    def mem_regions(self):
-        """Get the mapped regions of the engine."""
-        assert self.emu is not None
-        if self._regions is None:
-            # The binding makes a ctypes structure for each region, which is slow when there are many regions.
-            regions = ct.POINTER(uc_mem_region)()
-            count = ct.c_uint32()
-            status = _uc.uc_mem_regions(self.emu._uch, ct.byref(regions), ct.byref(count))
-            if status != uc.UC_ERR_OK:
-                raise uc.UcError(status)
-            try:
-                data = ct.string_at(regions, count.value * MEM_REGION.size)
-            finally:
-                _uc.uc_free(regions)
-            self._regions = tuple(MEM_REGION.iter_unpack(data))
-        return self._regions
+    def _split_regions(self, addr: int, size: int) -> tuple[int, int]:
+        """Split the regions at ``addr`` and ``addr + size``, and get the index range of the regions between."""
+        for point in (addr, addr + size):
+            i = bisect.bisect_right(self._begins, point) - 1
+            if i >= 0:
+                begin, end, perms = self._regions[i]
+                if begin < point <= end:
+                    self._regions[i : i + 1] = [(begin, point - 1, perms), (point, end, perms)]
+                    self._begins.insert(i + 1, point)
+        return bisect.bisect_left(self._begins, addr), bisect.bisect_left(self._begins, addr + size)
+
+    def mem_regions(self, start: int = 0) -> tuple[tuple[int, int, int], ...]:
+        """
+        Get the (begin, end, perms) of each mapped region that ends at or after ``start``, in address order.
+
+        ``end`` is inclusive.
+        """
+        i = bisect.bisect_right(self._begins, start) - 1
+        if i < 0 or self._regions[i][1] < start:
+            i += 1
+        return tuple(self._regions[i:])
+
+    def get_region(self, address: int) -> tuple[int, int, int] | None:
+        """Get the (begin, end, perms) of the region that holds ``address``, or ``None`` if it is unmapped."""
+        i = bisect.bisect_right(self._begins, address) - 1
+        if i >= 0 and address <= self._regions[i][1]:
+            return self._regions[i]
+        return None
 
     def mem_write(self, addr, data):
         """Write data into the address space of the engine."""
@@ -303,8 +326,11 @@ class EmuEngine:
         """Change the protection of pages in the engine."""
         assert self.emu is not None
         perm = self.perms.get(perms, uc.UC_PROT_ALL)
-        self._regions = None
         result = self.emu.mem_protect(addr, size, perm)
+        first, last = self._split_regions(addr, size)
+        for i in range(first, last):
+            begin, end, _ = self._regions[i]
+            self._regions[i] = (begin, end, perm)
         if self._started:
             # Unicorn keeps translations and TLB entries made under the old protections,
             # which would let code run or memory be read that the new ones deny.

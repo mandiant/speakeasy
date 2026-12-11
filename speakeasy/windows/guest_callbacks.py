@@ -76,13 +76,12 @@ HANDLER_FAULT_ACCESS = {
 
 def get_first_unmapped(emu, address: int, size: int) -> int:
     """Get the first address of a range that no memory region holds, or the start of the range if all are mapped."""
-    regions = emu.get_mem_regions()
     current = address
     while current < address + size:
-        end = next((last for first, last, _ in regions if first <= current <= last), None)
-        if end is None:
+        region = emu.get_mem_region(current)
+        if region is None:
             return current
-        current = end + 1
+        current = region[1] + 1
     return address
 
 
