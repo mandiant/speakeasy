@@ -26,7 +26,8 @@ from speakeasy.version import __version__
 logger = logging.getLogger("speakeasy.cli")
 
 CHILD_EXIT_GRACE = 5
-# A child process that exits sends its result before it exits, so a short wait after its exit gets the result.
+# The wait for a result checks at this interval if the child still runs. A child sends its result before it
+# exits, so a short wait after its exit gets the result.
 CHILD_POLL_INTERVAL = 0.1
 
 ChildResult = tuple[str | None, str | None]

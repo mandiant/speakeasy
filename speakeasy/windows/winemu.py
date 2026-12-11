@@ -2275,6 +2275,8 @@ class WindowsEmulator(BinaryEmulator):
             # write or execute permission of an earlier section on the same page.
             for page in range(start, end, self.page_size):
                 page_perms[page] = page_perms.get(page, 0) | section.perms
+        # Each part becomes a region of Unicorn, and the cost of each map or protect call grows with the number
+        # of regions. So give one part to each range of adjacent pages with equal perms.
         protections += get_page_protection_runs(page_perms, self.page_size)
         return protections
 
