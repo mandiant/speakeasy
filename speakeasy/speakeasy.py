@@ -189,20 +189,16 @@ class Speakeasy:
                 logger.exception("Invalid config: %s", str(err))
                 raise ConfigError(f"Invalid config: {err}") from err
 
-    def _init_pe_emulator(self, path: str | None = None, data: bytes | None = None) -> None:
+    def _init_pe_emulator(self, pe: _PeParser) -> None:
         """
         Create the kernel mode emulator for a driver, else the user mode emulator, and its machine.
 
         For a user mode input that is not an EXE, also load the container image.
 
         Raises:
-            InputError: if the PE is not valid, or its architecture is not x86 or x64.
+            InputError: if the architecture of the PE is not x86 or x64.
             NotSupportedError: if the PE is a .NET assembly.
         """
-        try:
-            pe = _PeParser(path=path, data=data)
-        except (PEFormatError, ValueError) as err:
-            raise InputError(f"Target file is not a valid PE: {err}") from err
         machine = pe.FILE_HEADER.Machine
         mach = MACHINE_TYPE.get(machine, f"0x{machine:x}").split("_")[-1].lower()
         if mach not in ("amd64", "i386"):
@@ -397,10 +393,14 @@ class Speakeasy:
         if path and self.auto_mount:
             self._auto_mount_target_directory(path)
 
-        self._init_pe_emulator(path=path, data=data)
+        try:
+            pe = _PeParser(path=path, data=data)
+        except (PEFormatError, ValueError) as err:
+            raise InputError(f"Target file is not a valid PE: {err}") from err
+        self._init_pe_emulator(pe)
 
         try:
-            return self.emu.load_module(path=path, data=data, filename=filename)
+            return self.emu.load_module(pe, path=path, data=data, filename=filename)
         except ValueError as err:
             # PeLoader raises ValueError for a PE that pefile parses but that cannot be mapped.
             raise InputError(f"Target file is not a valid PE: {err}") from err
@@ -949,7 +949,7 @@ class Speakeasy:
         Get a snapshot of the symbols, as ``(dll, name)`` tuples by address.
 
         The symbols are the exports of the emulated DLLs and the other labels that the emulator
-        adds, such as ``KiSystemCall64``. API tokens and forwarder strings are not symbols. Get
+        adds, such as ``KiSystemCall64``. API traps and forwarder strings are not symbols. Get
         a new snapshot after the emulator loads a module or resolves a function.
         """
         return self.emu.get_symbols()

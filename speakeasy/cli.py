@@ -26,6 +26,9 @@ from speakeasy.version import __version__
 logger = logging.getLogger("speakeasy.cli")
 
 CHILD_EXIT_GRACE = 5
+# The wait for a result checks at this interval if the child still runs. A child sends its result before it
+# exits, so a short wait after its exit gets the result.
+CHILD_POLL_INTERVAL = 0.1
 
 ChildResult = tuple[str | None, str | None]
 
@@ -156,11 +159,11 @@ def get_child_result(q: mp.Queue[ChildResult], p: mp.Process, wait: float) -> Ch
     deadline = time.monotonic() + wait
     while True:
         try:
-            return q.get(timeout=max(min(deadline - time.monotonic(), 1), 0.01))
+            return q.get(timeout=max(min(deadline - time.monotonic(), CHILD_POLL_INTERVAL), 0.01))
         except mp.queues.Empty:  # type: ignore[attr-defined]
             if not p.is_alive():
                 try:
-                    return q.get(timeout=1)
+                    return q.get(timeout=CHILD_POLL_INTERVAL)
                 except mp.queues.Empty:  # type: ignore[attr-defined]
                     return None
             if time.monotonic() >= deadline:
@@ -332,7 +335,7 @@ def run_main(parser: argparse.ArgumentParser, args: argparse.Namespace, config_s
     return error
 
 
-def main():
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description="Emulate a Windows binary with speakeasy", allow_abbrev=False, add_help=False
     )
@@ -482,7 +485,7 @@ def main():
     config_specs = get_config_cli_field_specs()
     add_config_cli_arguments(parser, config_specs)
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         if args.dump_default_config:
             print(json.dumps(SpeakeasyConfig().model_dump(mode="json"), indent=4))  # noqa: T201

@@ -7,7 +7,7 @@ import pytest
 
 from speakeasy import Speakeasy, common
 from speakeasy.windows.api_image import ApiExportSpec, build_api_image
-from speakeasy.windows.loaders import ImportEntry, LoadedImage, MemoryRegion
+from speakeasy.windows.loaders import ExportMap, ImportEntry, LoadedImage, MemoryRegion
 from tests.guest_harness import Deref, get_api, guest_call, read_pointer
 
 NSIS_INSTALLER = "0ef34c5d595dc3d165d54bf14cc994de39d4009d4ea5762e3e74385437d2a178.exe.xz"
@@ -28,7 +28,7 @@ def make_native_dll(emu, path, result=1, entry_point=True, forwarder=False, faul
             *([ApiExportSpec("Forwarded", forwarder="kernel32.GetTickCount")] if forwarder else []),
         ],
     )
-    exports = {entry.name: base + entry.address for entry in image.exports}
+    exports = {entry.name: base + entry.address for entry in image.exports.entries}
     flag = exports["Flag"]
     data = bytearray(image.image_size)
     for region in image.regions:
@@ -116,6 +116,7 @@ def test_runtime_load_runs_tls_callback_and_dllmain_once(config, tmp_path, arch)
         se.shutdown()
 
 
+@pytest.mark.slow
 def test_runtime_load_of_a_dll_that_the_program_wrote(config, load_test_bin):
     """
     0ef34c5d is an NSIS installer.
@@ -338,7 +339,7 @@ def test_guest_image_imports_cannot_invent_native_exports(config, tmp_path):
                 ImportEntry(4, "guest_dependency", "MissingExport"),
                 ImportEntry(8, "guest_dependency", "Flag"),
             ],
-            exports=[],
+            exports=ExportMap.from_exports(()),
             entry_points=[],
         )
 

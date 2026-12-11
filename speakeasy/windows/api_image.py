@@ -2,20 +2,22 @@
 The PE images of the synthetic API modules.
 
 The raw offset of each section is equal to its RVA, so the regions are also a valid PE file.
-The API registry writes the entry code of each function export when it gives the export an API token.
+The API registry writes the entry code of each function export when it gives the export a trap.
 """
 
 from __future__ import annotations
 
+import functools
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import speakeasy.winenv.arch as _arch
 from speakeasy import common
 from speakeasy.windows.export_manifest import get_export_manifest, get_ordinal_names
-from speakeasy.windows.loaders import ExportEntry, LoadedImage, MemoryRegion, PeMetadata, SectionEntry
-from speakeasy.winenv.api.sigdb import SignatureDatabase
+from speakeasy.windows.loaders import ExportEntry, ExportMap, LoadedImage, MemoryRegion, PeMetadata, SectionEntry
+from speakeasy.winenv.api.api import get_hook_tables
+from speakeasy.winenv.api.sigdb import SignatureDatabase, SignatureSource
 
 API_SLOT_SIZE = 32
 API_ENTRY_OFFSET = 16
@@ -43,7 +45,7 @@ def encode_jump(arch: int, address: int, target: int) -> bytes:
 
 
 def encode_api_stub(arch: int, entry_address: int, trap_address: int) -> bytes:
-    """Encode the entry code that jumps to the API token. The code does not change the stack or the flags."""
+    """Encode the entry code that jumps to the trap address. The code does not change the stack or the flags."""
     if arch == _arch.ARCH_X86:
         # Inline hooks look for the Windows hot-patch prologue. pop ebp undoes it before the jump.
         return b"\x8b\xff\x55\x8b\xec\x5d" + encode_jump(arch, entry_address + 6, trap_address)
@@ -239,7 +241,9 @@ def build_api_image(
         image_size=image_size,
         regions=regions,
         imports=[],
-        exports=[ExportEntry(s.name, rvas[o], o, kind=s.kind, forwarder=s.forwarder) for s, o in assigned],
+        exports=ExportMap.from_exports(
+            ExportEntry(s.name, rvas[o], o, kind=s.kind, forwarder=s.forwarder) for s, o in assigned
+        ),
         entry_points=[],
         sections=sections,
         pe_metadata=PeMetadata(2, 0, machine, magic),
@@ -267,74 +271,101 @@ class ApiModuleLoader:
         self._signature_db: SignatureDatabase = signature_db
 
     def make_image(self) -> LoadedImage:
-        arch_name = "x86" if self._arch == _arch.ARCH_X86 else "x64"
-        handler_ordinals: dict[str, int | None] = {}
-        data_names: set[str] = set()
+        """Get the image of the module. The caller can change the fields of the image, but not its lists."""
         nt_handler = getattr(self._api, "_nt_handler", None)
-        for handler in (self._api, nt_handler):
-            if handler is None:
-                continue
-            for key, func in handler.funcs.items():
-                # Handlers register each ordinal under its name too. ntdll exports only the Nt and Zw
-                # handlers of ntoskrnl.
-                if isinstance(key, int) or (handler is nt_handler and not key.startswith(("Nt", "Zw"))):
-                    continue
-                handler_ordinals[key] = func[4]
-            if handler is self._api:
-                data_names.update(handler.data)
-
-        def kind(name: str | None, physical_kind: str = "function") -> str:
-            return "data" if physical_kind == "data" or name in data_names else "function"
-
-        manifest = get_export_manifest(self._name.lower(), arch_name)
-        physical_exports: list[ApiExportSpec] | None = None
-        if manifest is not None:
-            forwarding = self._name.lower() in FORWARDING_MODULES
-            physical_exports = [
-                ApiExportSpec(e.name, e.ordinal, kind(e.name, e.kind), e.forwarder if forwarding else None)
-                for e in manifest.exports
-            ]
-        elif (ordinal_names := get_ordinal_names(self._name.lower(), arch_name)) is not None:
-            physical_exports = [ApiExportSpec(e.name, e.ordinal, kind(e.name, e.kind)) for e in ordinal_names.names]
-        if physical_exports is not None:
-            # The manifest or the ordinal names define the names and ordinals. A handler name that
-            # is not in them gets an ordinal after the highest ordinal, so that it does not take an
-            # ordinal that the real module does not use. If they have the A or W variant of a
-            # handler name, the emulator uses the handler name only to find the handler.
-            exports = physical_exports
-            physical = {e.name for e in exports}
-            next_ordinal = max((e.ordinal or 0 for e in exports), default=0) + 1
-            extras = (handler_ordinals.keys() | data_names) - physical
-            for name in sorted(n for n in extras if not {n + "A", n + "W"} & physical):
-                exports.append(ApiExportSpec(name, next_ordinal, kind(name)))
-                next_ordinal += 1
-        else:
-            # The declarations of this DLL and the handlers give the export names. A declaration
-            # of the name in a different DLL can give the arguments of a call, but not an export.
-            specs = {name: ApiExportSpec(name) for name in self._signature_db.get_functions(self._name, arch_name)}
-            specs.update({name: ApiExportSpec(name, ordinal) for name, ordinal in handler_ordinals.items()})
-            if self._name == "ntoskrnl":
-                # ntoskrnl exports the system services with the Nt and the Zw prefix, and one
-                # handler serves both names.
-                for name in list(handler_ordinals):
-                    if name.startswith(("Nt", "Zw")):
-                        alias = ("Zw" if name.startswith("Nt") else "Nt") + name[2:]
-                        specs.setdefault(alias, ApiExportSpec(alias))
-            specs.update({name: ApiExportSpec(name, kind="data") for name in data_names})
-            exports = list(specs.values())
-        image_name = manifest.export_name if manifest is not None else self._name
-        try:
-            image_name.encode("ascii")
-        except UnicodeEncodeError:
-            # The name in the export directory can differ from the module name. Use an ASCII
-            # name there, and keep the real name for the registry, the loader lists and the path.
-            image_name = "speakeasy"
-        image = build_api_image(
-            name=image_name,
-            arch=self._arch,
-            base=self._base,
-            emu_path=self._emu_path,
-            exports=exports,
+        handler_class: type | None = None if self._api is None else type(self._api)
+        nt_handler_class: type | None = None if nt_handler is None else type(nt_handler)
+        db = self._signature_db
+        image = _get_api_image(
+            self._name, self._arch, self._base, self._emu_path, handler_class, nt_handler_class, db, tuple(db.sources)
         )
-        image.name = self._name
-        return image
+        return replace(image)
+
+
+@functools.lru_cache(maxsize=512)
+def _get_api_image(
+    mod_name: str,
+    arch: int,
+    base: int,
+    emu_path: str,
+    handler_class: type | None,
+    nt_handler_class: type | None,
+    signature_db: SignatureDatabase,
+    sources: tuple[SignatureSource, ...],
+) -> LoadedImage:
+    """
+    Build the image of a synthetic module. The handler classes give the export names, so the result is cached.
+
+    ``sources`` is only part of the cache key, because ``SignatureDatabase.add_source`` changes the export names.
+    """
+    arch_name = "x86" if arch == _arch.ARCH_X86 else "x64"
+    handler_ordinals: dict[str, int | None] = {}
+    data_names: set[str] = set()
+    for handler_cls in (handler_class, nt_handler_class):
+        if handler_cls is None:
+            continue
+        funcs, data = get_hook_tables(handler_cls)
+        for key, func in funcs.items():
+            # Handlers register each ordinal under its name too. ntdll exports only the Nt and Zw
+            # handlers of ntoskrnl.
+            if isinstance(key, int) or (handler_cls is nt_handler_class and not key.startswith(("Nt", "Zw"))):
+                continue
+            handler_ordinals[key] = func[4]
+        if handler_cls is handler_class:
+            data_names.update(data)
+
+    def kind(name: str | None, physical_kind: str = "function") -> str:
+        return "data" if physical_kind == "data" or name in data_names else "function"
+
+    manifest = get_export_manifest(mod_name.lower(), arch_name)
+    physical_exports: list[ApiExportSpec] | None = None
+    if manifest is not None:
+        forwarding = mod_name.lower() in FORWARDING_MODULES
+        physical_exports = [
+            ApiExportSpec(e.name, e.ordinal, kind(e.name, e.kind), e.forwarder if forwarding else None)
+            for e in manifest.exports
+        ]
+    elif (ordinal_names := get_ordinal_names(mod_name.lower(), arch_name)) is not None:
+        physical_exports = [ApiExportSpec(e.name, e.ordinal, kind(e.name, e.kind)) for e in ordinal_names.names]
+    if physical_exports is not None:
+        # The manifest or the ordinal names define the names and ordinals. A handler name that
+        # is not in them gets an ordinal after the highest ordinal, so that it does not take an
+        # ordinal that the real module does not use. If they have the A or W variant of a
+        # handler name, the emulator uses the handler name only to find the handler.
+        exports = physical_exports
+        physical = {e.name for e in exports}
+        next_ordinal = max((e.ordinal or 0 for e in exports), default=0) + 1
+        extras = (handler_ordinals.keys() | data_names) - physical
+        for name in sorted(n for n in extras if not {n + "A", n + "W"} & physical):
+            exports.append(ApiExportSpec(name, next_ordinal, kind(name)))
+            next_ordinal += 1
+    else:
+        # The declarations of this DLL and the handlers give the export names. A declaration
+        # of the name in a different DLL can give the arguments of a call, but not an export.
+        specs = {name: ApiExportSpec(name) for name in signature_db.get_functions(mod_name, arch_name)}
+        specs.update({name: ApiExportSpec(name, ordinal) for name, ordinal in handler_ordinals.items()})
+        if mod_name == "ntoskrnl":
+            # ntoskrnl exports the system services with the Nt and the Zw prefix, and one
+            # handler serves both names.
+            for name in list(handler_ordinals):
+                if name.startswith(("Nt", "Zw")):
+                    alias = ("Zw" if name.startswith("Nt") else "Nt") + name[2:]
+                    specs.setdefault(alias, ApiExportSpec(alias))
+        specs.update({name: ApiExportSpec(name, kind="data") for name in data_names})
+        exports = list(specs.values())
+    image_name = manifest.export_name if manifest is not None else mod_name
+    try:
+        image_name.encode("ascii")
+    except UnicodeEncodeError:
+        # The name in the export directory can differ from the module name. Use an ASCII
+        # name there, and keep the real name for the registry, the loader lists and the path.
+        image_name = "speakeasy"
+    image = build_api_image(
+        name=image_name,
+        arch=arch,
+        base=base,
+        emu_path=emu_path,
+        exports=exports,
+    )
+    image.name = mod_name
+    return image

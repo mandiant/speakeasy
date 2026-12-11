@@ -51,7 +51,7 @@ If DriverEntry returns a status that fails `NT_SUCCESS`, Windows does not call t
 
 ## API calls
 
-Each export of an emulated DLL has 32 bytes of code in the DLL image. The code jumps to a token in a reserved range that the emulator never maps. When the guest calls the API, Unicorn fails to fetch the token, and `_intercept_api_trap` finds the API for the token. The export table, the IAT and `GetProcAddress` give the address of the export code. The guest can read, patch and hook this code. See [Unified Windows API addresses](unified-api-addresses.md).
+Each export of an emulated DLL has 32 bytes of code in the DLL image. The code jumps to a trap, which is a unique address in a reserved range that the emulator never maps. When the guest calls the API, Unicorn fails to fetch the trap address, and `_intercept_api_trap` finds the API for the trap. The export table, the IAT and `GetProcAddress` give the address of the export code. The guest can read, patch and hook this code. See [Unified Windows API addresses](unified-api-addresses.md).
 
 `dispatch_api_call(dll, name)` calls `resolve_api_implementation` to find the code to run. `speakeasy/windows/api_resolution.py` has one class for each result, in this order:
 
@@ -83,7 +83,7 @@ When the input is an EXE, there is no container image, and the input is the main
 
 For each image, `_load_image` maps it, binds its imports and adds it to the PEB. The caller marks the input image with `is_input`. The input image is the first module in `modules`, and the emulator allocates the stack only for the input image. If a machine module or the container image uses the preferred base of the input image, `_load_image` loads the input image at the next free base.
 
-A loader (`PeLoader`, `ShellcodeLoader` or `ApiModuleLoader`) returns a `LoadedImage` with RVAs: the regions, the import slots, the exports, the entry points, the TLS callbacks and the TLS and resource directories. Its `image_base` is the preferred base. `PeLoader` also returns the base relocations of the PE, or None if the PE has no relocation data. Synthetic API modules and shellcode have no absolute addresses, so they can load at any base. `relocate_image(image, base)` returns a copy of the image rebased to `base`.
+A loader (`PeLoader`, `ShellcodeLoader` or `ApiModuleLoader`) returns a `LoadedImage` with RVAs: the regions, the import slots, the exports, the entry points, the TLS callbacks and the TLS and resource directories. Its `image_base` is the preferred base. `PeLoader` also returns the base relocations of the PE, or None if the PE has no relocation data. Synthetic API modules and shellcode have no absolute addresses, so they can load at any base. `relocate_image(image, base)` returns a copy of the image rebased to `base`. The loader puts the exports in an `ExportMap` one time for each image, and the API registry finds an export by RVA, name or ordinal in this map. A copy keeps the exports as RVAs, so all copies of a synthetic image share one map, and `RuntimeModule.get_exports()` gives the exports with absolute addresses.
 
 `_load_image` selects the base as the Windows loader does. It uses the base that the caller gives, for example the `base_addr` of a module in the config, else the preferred base. If that range is not free, it uses the next free range after it. An image with preferred base 0, such as shellcode, loads at any free address.
 
@@ -116,7 +116,7 @@ If the emulator cancels the runs in the queue, for example when emulation reache
 
 If a hook raises a Python exception, the hook catches it and calls `_end_run_on_hook_error`, which saves the error on the run and calls `stop()`.
 
-A hook that detects a fault calls `raise_cpu_exception`, which records the exception as a native exit and stops Unicorn. Unmapped reads, writes and fetches use this path, and so do invalid instructions, interrupts and most protection faults. An access to the reserved range of the API tokens that is not an API call also uses it.
+A hook that detects a fault calls `raise_cpu_exception`, which records the exception as a native exit and stops Unicorn. Unmapped reads, writes and fetches use this path, and so do invalid instructions, interrupts and most protection faults. An access to the reserved range of the API traps that is not an API call also uses it.
 
 After Unicorn stops, `_handle_exit` calls `_dispatch_cpu_exception`, which sends the exception to the guest handlers with `dispatch_seh`. If no handler takes the exception, `guest_callbacks.fail` ends the run with the fault error. `guest_callbacks.fail` keeps the guest callback frames of the run. So if a DllMain faults in `LoadLibrary`, `_finish_run_initializers` can undo the load before the next run. See [Exception dispatch](exceptions.md).
 

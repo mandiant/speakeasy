@@ -53,6 +53,7 @@ def api_names(entry):
     return [event.api_name for event in entry.events if event.event == "api"]
 
 
+@pytest.mark.slow
 def test_timeout_budget_public_pe_iat_calls_are_independent():
     marker = b"\xb8\x37\x13\0\0"
     data, _ = build_pe(32, text=calls(32, [("kernel32.dll", "GetTickCount")], suffix=marker), imports=TICK)
@@ -176,6 +177,7 @@ def test_public_unknown_iat_call_uses_four_argument_stub(architecture, always_ex
             assert api_names(entry) == [f"kernel32.{unknown}"]
 
 
+@pytest.mark.fast
 def test_shfolder_iat_call_runs_the_shell32_handler():
     def text(base, iat):
         buf = struct.pack("<I", base + 0x2000)
@@ -459,7 +461,7 @@ def test_report_clock_covers_every_start_of_the_run_queue():
     with Speakeasy(config=configured()) as se:
 
         def tick(emu, name, original, args):
-            time.sleep(0.3)
+            time.sleep(0.05)
             return 7
 
         se.add_api_hook(tick, "kernel32", "GetTickCount", argc=0)
@@ -470,7 +472,7 @@ def test_report_clock_covers_every_start_of_the_run_queue():
         report = se.get_report()
 
     assert int(before) <= report.timestamp <= int(before) + 1
-    assert report.emulation_total_runtime >= 0.6
+    assert report.emulation_total_runtime >= 0.1
 
 
 @pytest.mark.parametrize("accesses", [False, True])
@@ -655,6 +657,7 @@ def test_driver_api_events_have_the_same_pc_with_and_without_memory_accesses(con
     ]
 
 
+@pytest.mark.slow
 def test_loop_runs_without_a_python_hook_when_the_report_needs_none():
     """
     A loop after an API call must not call Python for each block or instruction when all tracing is off.

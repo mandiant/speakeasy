@@ -77,6 +77,7 @@ def test_zw_file_path_is_on_object_attributes(driver_emu: Speakeasy, api: str, a
     assert displays["IoStatusBlock"] == hex(argv[3])
 
 
+@pytest.mark.fast
 def test_zw_write_file_data_is_on_buffer(driver_emu: Speakeasy) -> None:
     handle = alloc(driver_emu, b"\x00" * 4)
     obj_attrs = object_attributes(driver_emu, "\\??\\C:\\out.txt")

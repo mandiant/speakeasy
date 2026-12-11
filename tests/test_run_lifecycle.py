@@ -55,6 +55,7 @@ def ran(emu) -> list[tuple[str, str | None, int | None]]:
     ]
 
 
+@pytest.mark.fast
 def test_runs_run_in_queue_order(emu):
     queue(emu.emu, b"\xb8\x01\x00\x00\x00\xc3", "a")
     queue(emu.emu, RETURN_2, "b")
@@ -77,6 +78,7 @@ def test_exit_process_ends_only_the_current_run(emu):
     assert b == ("b", None, 2)
 
 
+@pytest.mark.fast
 def test_a_fault_ends_the_run_and_the_next_run_starts(emu):
     queue(emu.emu, READ_NULL, "a")
     queue(emu.emu, RETURN_2, "b")
@@ -141,6 +143,7 @@ def test_stop_in_a_code_hook_ends_the_emulation(emu):
     assert emu.emu.is_emu_complete
 
 
+@pytest.mark.fast
 def test_stop_in_an_api_hook_ends_the_emulation(emu):
     def stop(e, api, original, args):
         emu.stop()

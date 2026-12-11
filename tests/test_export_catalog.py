@@ -6,7 +6,11 @@ from pathlib import Path
 
 import pytest
 
+from speakeasy.windows.api_image import ApiModuleLoader
 from speakeasy.winenv.api import sigdb
+from speakeasy.winenv.arch import ARCH_X86
+
+pytestmark = pytest.mark.fast
 
 
 def _source(
@@ -179,3 +183,11 @@ SCALARS = tuple(sigdb.ParamSig("value", code) for code in ("i32:ENUM", "u64", "b
 )
 def test_generic_execution_gate(sig: sigdb.FuncSig, ptr_size: int, supported: bool) -> None:
     assert sig.supports_emulation(ptr_size) is supported
+
+
+def test_added_source_changes_the_exports_of_a_synthetic_module(tmp_path: Path) -> None:
+    db = sigdb.SignatureDatabase([_source(tmp_path, {"First": [{"dll": "sigtest"}]}, filename="first")])
+    loader = ApiModuleLoader(name="sigtest", arch=ARCH_X86, base=0x10000000, emu_path="sigtest.dll", signature_db=db)
+    assert {e.name for e in loader.make_image().exports.entries} == {"First"}
+    db.add_source(_source(tmp_path, {"Second": [{"dll": "sigtest"}]}, filename="second"))
+    assert {e.name for e in loader.make_image().exports.entries} == {"First", "Second"}

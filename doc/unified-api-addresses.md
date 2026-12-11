@@ -12,7 +12,7 @@ flowchart LR
     IAT --> Entry
     Resolver --> Entry
     Entry --> Bytes[Execute guest-visible bytes]
-    Bytes --> Trap[Private unmapped token]
+    Bytes --> Trap[Private unmapped trap address]
     Trap --> Scheduler[Outer dispatch scheduler]
     Scheduler --> Handler[Handler / user hook / supported ABI]
 ```
@@ -46,7 +46,7 @@ Each function of a synthetic module has a 32-byte slot. The first 16 bytes are N
 | x86 | `8B FF 55 8B EC` (`mov edi,edi; push ebp; mov ebp,esp`), `5D` (`pop ebp`), then `E9 rel32` |
 | x64 | `66 90`, followed by `FF 25 00 00 00 00` and an embedded 64-bit target |
 
-The jump goes to a token, which is a unique address that the emulator never maps. When the guest fetches a token, the emulator stops Unicorn and the run loop continues. Then the Python handler runs outside the Unicorn callback. The first five x86 bytes are the hot-patch prologue of Windows. An inline hook that knows this prologue copies it to a trampoline and continues at `pop ebp`, which restores the stack and EBP before the jump.
+The jump goes to a trap, which is a unique address that the emulator never maps. When the guest fetches a trap address, the emulator stops Unicorn and the run loop continues. Then the Python handler runs outside the Unicorn callback. The first five x86 bytes are the hot-patch prologue of Windows. An inline hook that knows this prologue copies it to a trampoline and continues at `pop ebp`, which restores the stack and EBP before the jump.
 
 If a patch makes the public entry return or jump to a different address, the guest runs the patched code, and the handler can be skipped.
 
@@ -72,12 +72,12 @@ If a handler changes PC, SP, the return address or the current run, the emulator
 
 A resume or a step is one action, also when the run passes through API calls. When you step over the last jump of a trampoline, the intercepted call or the guest jump completes, and no instruction of the caller runs. A pending watchpoint or interrupt stops the debugger before the handler runs. A memory watchpoint stops after the instruction completes, so a resume does not do the guest write again.
 
-`Speakeasy.get_symbols()` returns a `{address: (dll, name)}` snapshot with the registry exports, the dynamic entries and the other kernel symbols. If two symbols have the same address, the registry entry wins. `get_symbol_from_address(address)` finds public entries, addresses inside a trampoline and exact kernel symbols. `Speakeasy.get_api_symbols()` returns a snapshot of the function and data labels, with the dynamic entries and the internal callback entries. It does not include the tokens or the EAT forwarder strings. Take a new snapshot after the emulator resolves more modules or functions. The PE exports do not have the dynamic entries.
+`Speakeasy.get_symbols()` returns a `{address: (dll, name)}` snapshot with the registry exports, the dynamic entries and the other kernel symbols. If two symbols have the same address, the registry entry wins. `get_symbol_from_address(address)` finds public entries, addresses inside a trampoline and exact kernel symbols. `Speakeasy.get_api_symbols()` returns a snapshot of the function and data labels, with the dynamic entries and the internal callback entries. It does not include the traps or the EAT forwarder strings. Take a new snapshot after the emulator resolves more modules or functions. The PE exports do not have the dynamic entries.
 
 Under the debugger, a memory fault stops the debugger, and the run ends when you resume. A change of the registers or PC at this stop does not let the run continue.
 
 ## Fidelity limits
 
-All synthetic entries have the same code, except for the token. The emulator does not make `Nt` and `Zw` names aliases at the same address, and it does not model real system call numbers or the layout of ntdll. FreshyCalls, Halo's Gate and other methods that read the layout of ntdll need real native files or explicit handlers.
+All synthetic entries have the same code, except for the trap address. The emulator does not make `Nt` and `Zw` names aliases at the same address, and it does not model real system call numbers or the layout of ntdll. FreshyCalls, Halo's Gate and other methods that read the layout of ntdll need real native files or explicit handlers.
 
-The guest cannot use the token range for code or data. A read or write in it faults, and the guest SEH can take the fault. If DllMain returns FALSE and the run has no other error, the error type of the run is `dll_initialization_failed`. The other dependencies and the main sample continue.
+The guest cannot use the trap range for code or data. A read or write in it faults, and the guest SEH can take the fault. If DllMain returns FALSE and the run has no other error, the error type of the run is `dll_initialization_failed`. The other dependencies and the main sample continue.

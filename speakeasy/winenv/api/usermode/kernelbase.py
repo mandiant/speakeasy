@@ -17,7 +17,6 @@ class kernelbase(api.ApiHandler):
 
     def __init__(self, emu):
         super().__init__(emu)
-        super().__get_hook_attrs__(self)
 
     @apihook("LogStagedFeatureUsage", argc=3)
     def LogStagedFeatureUsage(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):

@@ -182,9 +182,6 @@ class Kernel32(ExceptionApis, api.ApiHandler):
     def __init__(self, emu):
         super().__init__(emu)
 
-        self.funcs = {}
-        self.data = {}
-
         self.heaps: list[int] = []
         self.curr_local_atom: int = 0xC000
         self.local_atom_table: dict[int, tuple[str, int]] = {}
@@ -199,8 +196,6 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         self.startup_info: dict[tuple[objman.Process, int], list[int]] = {}
 
         self.k32types = k32defs
-
-        super().__get_hook_attrs__(self)
 
     def get_tick_count(self):
         """
@@ -1496,10 +1491,9 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             return mbi.sizeof()
 
         base, size = mm.base, mm.size
-        for begin, end, _ in emu.get_mem_regions():
-            if begin <= lpAddress <= end:
-                base, size = begin, end + 1 - begin
-                break
+        region = emu.get_mem_region(lpAddress)
+        if region:
+            base, size = region[0], region[1] + 1 - region[0]
         mbi.BaseAddress = base
         mbi.AllocationBase = mm.base
         mbi.AllocationProtect = self.emu_perms_to_win_perms(mm.prot)

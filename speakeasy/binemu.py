@@ -117,6 +117,24 @@ class _DynCodeWatches:
     stale_translations: bool = False
 
 
+_ZERO_PAGE = bytes(0x1000)
+
+
+def get_spans_between_zero_pages(data: bytes) -> list[tuple[int, int]]:
+    """Get the start and end offsets of each run of pages in data that are not all zeros."""
+    view = memoryview(data)
+    spans: list[tuple[int, int]] = []
+    for start in range(0, len(data), len(_ZERO_PAGE)):
+        end = min(start + len(_ZERO_PAGE), len(data))
+        if view[start:end] == _ZERO_PAGE[: end - start]:
+            continue
+        if spans and spans[-1][1] == start:
+            spans[-1] = (spans[-1][0], end)
+        else:
+            spans.append((start, end))
+    return spans
+
+
 class BinaryEmulator(MemoryManager, ABC):
     """
     Base class for emulating binaries.
@@ -138,7 +156,7 @@ class BinaryEmulator(MemoryManager, ABC):
 
     @abstractmethod
     def _unmap_reserved_range(self) -> None:
-        """Unmap the reserved range, which holds the API tokens and the return hooks."""
+        """Unmap the reserved range, which holds the API traps and the return hooks."""
         ...
 
     @abstractmethod
@@ -840,12 +858,11 @@ class BinaryEmulator(MemoryManager, ABC):
             tag = mmap.tag
             if tag and tag.startswith(tgt_tag_prefixes):
                 data = self.mem_read(mmap.base, mmap.size - 1)
-                data = data[: len(data.rstrip(b"\x00")) + 1]
-                lead = len(data) - len(data.lstrip(b"\x00"))
-                lead -= lead % 2
-                data = data[lead:]
-                ansi_strings += [(lead + off, s) for off, s in self.get_ansi_strings(data)]
-                unicode_strings += [(lead + off, s) for off, s in self.get_unicode_strings(data)]
+                for start, end in get_spans_between_zero_pages(data):
+                    # The last character of a UTF-16 string can end with the first byte of the next page.
+                    part = data[start : end + 1]
+                    ansi_strings += [(start + off, s) for off, s in self.get_ansi_strings(part)]
+                    unicode_strings += [(start + off, s) for off, s in self.get_unicode_strings(part)]
 
         return (list(dict.fromkeys(ansi_strings)), list(dict.fromkeys(unicode_strings)))
 

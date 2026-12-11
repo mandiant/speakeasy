@@ -1,7 +1,8 @@
 import logging
 import struct
+from collections.abc import Callable
 from pathlib import Path
-from types import SimpleNamespace
+from typing import Any
 
 import pefile
 import pytest
@@ -12,7 +13,8 @@ from speakeasy import Speakeasy
 from speakeasy.errors import InputError, NotSupportedError
 from speakeasy.windows.api_image import ApiExportSpec, ApiModuleLoader
 from speakeasy.windows.common import _PeParser
-from speakeasy.windows.loaders import PeLoader, relocate_image
+from speakeasy.windows.loaders import PeLoader, RuntimeModule, relocate_image
+from speakeasy.winenv.api.api import ApiHandler
 from speakeasy.winenv.api.sigdb import SignatureDatabase
 from tests.pe_builder import build_pe
 from tests.test_api_image import build, image_bytes
@@ -21,25 +23,31 @@ from tests.test_export_catalog import _source
 SECTION_PAST_EOF_EXE = "04ca62db586d451d22f2477cf90b94db3f012281666248c15aca18661d7fe3b4.exe.xz"
 
 
-def test_api_module_loader_make_image():
-    class FakeApiHandler:
-        def __init__(self):
-            self.funcs = {
-                "CreateFileW": ("CreateFileW", None, 7, "stdcall", None),
-                "CloseHandle": ("CloseHandle", None, 1, "stdcall", None),
-            }
-            self.data = {"GlobalCounter": 0x1234}
+def make_handler(funcs: dict[str, int | None], data: tuple[str, ...] = ()) -> object:
+    """Make a handler with an API hook for each name and ordinal in ``funcs`` and a data hook for each ``data`` name."""
+    attrs = {name: ApiHandler.apihook(name, argc=1, ordinal=ordinal)(make_hook()) for name, ordinal in funcs.items()}
+    attrs.update({name: ApiHandler.impdata(name)(make_hook()) for name in data})
+    return type("FakeApiHandler", (), attrs)()
 
+
+def make_hook() -> Callable[..., int]:
+    def hook(*_args: Any) -> int:
+        return 0
+
+    return hook
+
+
+def test_api_module_loader_make_image():
     loader = ApiModuleLoader(
         name="kernel32",
-        api=FakeApiHandler(),
+        api=make_handler({"CreateFileW": None, "CloseHandle": None}, ("GlobalCounter",)),
         arch=_arch.ARCH_X86,
         base=0x76000000,
         emu_path="C:\\Windows\\System32\\kernel32.dll",
         signature_db=SignatureDatabase([]),
     )
     image = loader.make_image()
-    export_names = {exp.name for exp in image.exports if exp.name}
+    export_names = {exp.name for exp in image.exports.entries if exp.name}
 
     assert "CreateFileW" in export_names
     assert "CreateFileWA" not in export_names
@@ -48,14 +56,9 @@ def test_api_module_loader_make_image():
 
 
 def test_api_module_loader_sections_within_image():
-    class FakeApiHandler:
-        def __init__(self, count):
-            self.funcs = {f"Func{i}": (f"Func{i}", None, 1, "stdcall", i) for i in range(count)}
-            self.data = {}
-
     loader = ApiModuleLoader(
         name="kernel32",
-        api=FakeApiHandler(200),
+        api=make_handler({f"Func{i}": i for i in range(200)}),
         arch=_arch.ARCH_X86,
         base=0x76000000,
         emu_path="C:\\Windows\\System32\\kernel32.dll",
@@ -87,11 +90,11 @@ def test_api_loader_combines_catalog_and_handler_surfaces(tmp_path, architecture
         name_prefixes={"examplelib": ["Exp"]},
     )
     database = SignatureDatabase([source])
-    api = SimpleNamespace(funcs={"HandlerOnly": ("HandlerOnly", None, 0, "stdcall", 30)}, data={"Counter": None})
+    api = make_handler({"HandlerOnly": 30}, ("Counter",))
     image = ApiModuleLoader(
         name="examplelib", api=api, arch=architecture, base=0x60000000, emu_path="examplelib.dll", signature_db=database
     ).make_image()
-    exports = {e.name: e for e in image.exports}
+    exports = {e.name: e for e in image.exports.entries}
     assert set(exports) == {eligible, "Unsupported", "ExpExample", "HandlerOnly", "Counter"}
     assert exports["HandlerOnly"].ordinal == 30
     assert exports["Counter"].kind == "data"
@@ -99,7 +102,7 @@ def test_api_loader_combines_catalog_and_handler_surfaces(tmp_path, architecture
     foreign = ApiModuleLoader(
         name="aliaslib", arch=architecture, base=0x60000000, emu_path="aliaslib.dll", signature_db=database
     ).make_image()
-    assert foreign.exports == []
+    assert foreign.exports.entries == ()
 
 
 def test_native_exports_preserve_pe_surface():
@@ -117,12 +120,12 @@ def test_native_exports_preserve_pe_surface():
     )
     image = PeLoader(data=raw, emu_path="C:\\Windows\\System32\\kernel32.dll").make_image()
     independent = pefile.PE(data=raw)
-    assert {(e.name, e.ordinal, e.address, e.forwarder) for e in image.exports} == {
+    assert {(e.name, e.ordinal, e.address, e.forwarder) for e in image.exports.entries} == {
         (s.name.decode() if s.name else None, s.ordinal, s.address, s.forwarder.decode() if s.forwarder else None)
         for s in independent.DIRECTORY_ENTRY_EXPORT.symbols
     }
     assert image.regions[0].data == independent.get_memory_mapped_image()
-    kinds = {e.name: e.kind for e in image.exports}
+    kinds = {e.name: e.kind for e in image.exports.entries}
     assert kinds["Data"] == "data"
     assert kinds["Original"] == "function"
 
@@ -142,7 +145,7 @@ def test_loader_safety_checks_apply_in_lenient_mode(mutate):
 
 
 @pytest.mark.parametrize("filename", ["dll_test_x86.dll.xz", "dll_test_x64.dll.xz"])
-def test_native_rebase_moves_imports_and_exports(filename, load_test_bin):
+def test_native_rebase_moves_imports_and_exports_of_the_module(filename, load_test_bin):
     raw = load_test_bin(filename)
     original = pefile.PE(data=raw)
     base = 0x60000000
@@ -154,7 +157,7 @@ def test_native_rebase_moves_imports_and_exports(filename, load_test_bin):
         for d in original.DIRECTORY_ENTRY_IMPORT
         for i, _ in enumerate(d.imports)
     ]
-    assert [(e.address - base, e.ordinal) for e in image.exports] == [
+    assert [(e.address - base, e.ordinal) for e in RuntimeModule(image).get_exports()] == [
         (e.address, e.ordinal) for e in original.DIRECTORY_ENTRY_EXPORT.symbols if e.address
     ]
 
@@ -207,7 +210,7 @@ def test_image_whose_preferred_base_is_in_use_loads_at_the_next_free_range(confi
         assert se.mem_read(module.base + start, end - start) != image.regions[0].data[start:end]
         export = module.get_export_by_name("emu_test_one")
         assert export is not None
-        assert export.address == expected.exports[0].address
+        assert export.address == module.base + expected.exports.entries[0].address
     finally:
         se.shutdown()
 
@@ -333,7 +336,7 @@ def test_lenient_malformed_forwarder_preserves_valid_exports(caplog):
     bad = next(e for e in pe.DIRECTORY_ENTRY_EXPORT.symbols if e.name == b"Bad")
     raw[bad.address : bad.address + 8] = b"invalid\0"
     image = PeLoader(data=bytes(raw)).make_image()
-    assert [e.name for e in image.exports] == ["Valid"]
+    assert [e.name for e in image.exports.entries] == ["Valid"]
     assert _warned(caplog)
 
 

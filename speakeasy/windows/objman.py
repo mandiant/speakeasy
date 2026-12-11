@@ -568,10 +568,13 @@ class Process(KernelObject):
         self._peb_modules.clear()
 
     def add_module_to_peb(self, module):
+        self._add_ldr_entry(module)
+        self._sync_peb_module_links()
+
+    def _add_ldr_entry(self, module) -> None:
         # The process has one loader entry for each mapped image. _peb_modules finds a module by its base, and
         # ldr_entries keeps the load order.
         if module.base in self._peb_modules:
-            self._sync_peb_module_links()
             return
 
         ldte = LdrDataTableEntry(self.emu, module.emu_path)
@@ -595,7 +598,6 @@ class Process(KernelObject):
 
         self.ldr_entries.append(ldte)
         self._peb_modules[module.base] = module
-        self._sync_peb_module_links()
 
     def remove_module_from_peb(self, module):
         """Remove the loader entry of a module when the loader undoes a load. The module memory is not freed."""
@@ -645,7 +647,7 @@ class Process(KernelObject):
         # A second call adds only the new modules. It keeps the existing loader entries, also the entries of the
         # modules that the guest loaded.
         for mod in modules:
-            self.add_module_to_peb(mod)
+            self._add_ldr_entry(mod)
         self._sync_peb_module_links()
 
 

@@ -9,6 +9,8 @@ import pytest
 
 from speakeasy.winenv.api import sigdb
 
+pytestmark = pytest.mark.fast
+
 
 def _write_db(
     path: Path,

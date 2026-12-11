@@ -7,6 +7,8 @@ import pytest
 import speakeasy.winenv.defs.windows.windows as windefs
 from speakeasy.windows import unwind
 
+pytestmark = pytest.mark.fast
+
 BASE = 0x10000
 STACK = BASE + 0x8000
 HANDLER = 0x5000

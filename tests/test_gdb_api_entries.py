@@ -1,148 +1,27 @@
-"""Debug GetProcAddress-returned API entries through a real subprocess GDB RSP session."""
+"""Debug GetProcAddress-returned API entries through a real GDB RSP session."""
 
-import json
-import os
+import copy
 import struct
-import subprocess
-import sys
-import textwrap
 import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
 
 import pytest
 
-from tests.test_gdb import GdbRspClient, _find_free_port, _stop_server
-
-_SERVER_SCRIPT = textwrap.dedent(r"""
-    import json
-    import struct
-    import sys
-    import threading
-    import time
-    from pathlib import Path
-
-    from speakeasy import Speakeasy
-    from speakeasy.winenv import arch
-
-    port, config_path, architecture, metadata_path, result_path, mode = sys.argv[1:]
-    cfg = json.loads(Path(config_path).read_text())
-    se = Speakeasy(config=cfg, gdb_port=int(port))
-    shutdown = threading.Event()
-    hook_thread = None
-    try:
-        caller = se.load_shellcode(data=b"\x90" * 128, arch=architecture)
-        emu = se.emu
-        for dll in ("ntdll", "kernel32", "kernelbase"):
-            emu.load_module_by_name(dll)
-        # GetProcAddress treats pointers below 64 KiB as ordinals.
-        counter = se.mem_alloc(0x1000, base=0x20000000)
-        se.mem_write(counter, b"\0" * 4)
-        name = counter + 16
-        dll, api_name = ("gdb_unknown_abi", "SuspendedCall") if mode == "unknown" else ("kernel32", "GetTickCount")
-        se.mem_write(name, api_name.encode() + b"\0")
-        calls = []
-
-        def handler(_se, api, original, args):
-            if mode == "timeout":
-                time.sleep(0.2)
-            calls.append({"api": api, "args": list(args), "sp": emu.get_stack_ptr()})
-            emu.mem_write(counter, struct.pack("<I", len(calls)))
-            if mode == "callback":
-                emu.api.load_api_handler("user32").setup_callback(callback, [3])
-            if mode == "handler_fault":
-                raise RuntimeError("hook failure")
-            return 0x13579
-
-        if mode == "unknown":
-            # The test creates the signal file after it observes the
-            # unsupported stop; the hook is registered while execution is paused.
-            signal = Path(metadata_path).with_suffix(".install")
-            ready = Path(metadata_path).with_suffix(".ready")
-
-            def install_when_signalled():
-                while not shutdown.wait(0.01):
-                    if signal.exists():
-                        se.add_api_hook(handler, dll, api_name, argc=1, call_conv=arch.CALL_CONV_CDECL)
-                        ready.write_text("ready")
-                        return
-
-            hook_thread = threading.Thread(target=install_when_signalled, daemon=True)
-            hook_thread.start()
-        else:
-            se.add_api_hook(handler, dll, api_name, argc=0)
-        entry = emu.get_proc(dll, api_name)
-        resolver = emu.get_proc("kernel32", "GetProcAddress")
-        module = emu.get_mod_by_name(dll)
-        if architecture == "x86":
-            # push name; push HMODULE; call GetProcAddress; call returned EAX
-            code = (b"\x68" + struct.pack("<I", name)
-                    + b"\x68" + struct.pack("<I", module.base)
-                    + b"\xb8" + struct.pack("<I", resolver) + b"\xff\xd0\xff\xd0")
-            stack_adjust = 0
-            epilogue = b"\x90\xc3"
-        else:
-            # Reserve Windows x64 shadow space and maintain call alignment.
-            code = (b"\x48\x83\xec\x28\x48\xb9" + struct.pack("<Q", module.base)
-                    + b"\x48\xba" + struct.pack("<Q", name)
-                    + b"\x48\xb8" + struct.pack("<Q", resolver) + b"\xff\xd0\xff\xd0")
-            stack_adjust = 40
-            epilogue = b"\x90\x48\x83\xc4\x28\xc3"
-        if mode == "unknown":
-            # Give the unknown ABI an observable argument.
-            argument = 0x2468
-            setup = (b"\x68" + struct.pack("<I", argument)) if architecture == "x86" else (
-                b"\x48\xb9" + struct.pack("<Q", argument)
-            )
-            code = code[:-2] + setup + code[-2:]
-            if architecture == "x86":
-                stack_adjust = 4
-                epilogue = b"\x90\x83\xc4\x04\xc3"
-        if mode in ("budget", "timeout"):
-            # mov eax, entry; call eax; jmp back: call the API forever.
-            code = (b"\xb8" + struct.pack("<I", entry)) if architecture == "x86" else (
-                b"\x48\xb8" + struct.pack("<Q", entry)
-            )
-            code += b"\xff\xd0"
-            epilogue = b"\xeb" + bytes([(-len(code) - 2) & 0xff])
-            stack_adjust = 0
-        callback = caller + 64
-        se.mem_write(callback, b"\xb8\x63\0\0\0" + (
-            b"\xc2\x04\x00" if architecture == "x86" else b"\xc3"
-        ))
-        redirect = caller + 96
-        se.mem_write(redirect, b"\xb8\x2a\0\0\0\xc3")
-        return_address = caller + len(code)
-        se.mem_write(caller, code + epilogue)
-        Path(metadata_path).write_text(json.dumps({
-            "caller": caller, "entry": entry, "counter": counter, "return_address": return_address,
-            "stack_adjust": stack_adjust, "redirect": redirect, "callback": callback,
-        }))
-        se.run_shellcode(caller)
-        run = se.get_report().runs[0]
-        Path(result_path).write_text(json.dumps({
-            "calls": calls, "counter": int.from_bytes(se.mem_read(counter, 4), "little"),
-            "return_value": emu.get_return_val(), "sp": emu.get_stack_ptr(),
-            "instructions": run.instruction_count,
-            "error_type": run.error.type if run.error else None,
-        }))
-    finally:
-        shutdown.set()
-        if hook_thread is not None:
-            hook_thread.join(timeout=1)
-        se.shutdown()
-""")
+from speakeasy import Speakeasy
+from speakeasy.winenv import arch
+from tests.test_gdb import GdbRspClient, GdbTarget, _new_debuggee
 
 
 @dataclass
 class ApiTarget:
     client: GdbRspClient
-    proc: subprocess.Popen
+    target: GdbTarget
     architecture: str
     metadata: dict
-    result_path: Path
-    metadata_path: Path
+    calls: list[dict]
+    install_hook: Callable[[], None]
 
     @property
     def ptr_size(self):
@@ -160,9 +39,16 @@ class ApiTarget:
         return int.from_bytes(bytes.fromhex(self.client.read_memory(self.metadata["counter"], 4)), "little")
 
     def result(self):
-        stdout, stderr = self.proc.communicate(timeout=10)
-        assert self.proc.returncode == 0, (stdout.decode(errors="replace"), stderr.decode(errors="replace"))
-        return json.loads(self.result_path.read_text())
+        run = self.target.wait()[0]
+        emu = self.target.se.emu
+        return {
+            "calls": self.calls,
+            "counter": int.from_bytes(emu.mem_read(self.metadata["counter"], 4), "little"),
+            "return_value": emu.get_return_val(),
+            "sp": emu.get_stack_ptr(),
+            "instructions": run.instruction_count,
+            "error_type": run.error.type if run.error else None,
+        }
 
     def finish(self):
         # Speakeasy reports one final inspectable stop before the exit reply.
@@ -175,65 +61,138 @@ class ApiTarget:
         return self.result()
 
 
+def _load_api_caller(se: Speakeasy, architecture: str, mode: str, calls: list[dict]) -> tuple[dict, Callable[[], None]]:
+    """
+    Load code that resolves an API with GetProcAddress and calls it, and hook the API.
+
+    Return the addresses that the tests use, and a function that installs the hook of an "unknown" mode target.
+    """
+    caller = se.load_shellcode(data=b"\x90" * 128, arch=architecture)
+    emu = se.emu
+    for dll in ("ntdll", "kernel32", "kernelbase"):
+        emu.load_module_by_name(dll)
+    # GetProcAddress treats pointers below 64 KiB as ordinals.
+    counter = se.mem_alloc(0x1000, base=0x20000000)
+    se.mem_write(counter, b"\0" * 4)
+    name = counter + 16
+    dll, api_name = ("gdb_unknown_abi", "SuspendedCall") if mode == "unknown" else ("kernel32", "GetTickCount")
+    se.mem_write(name, api_name.encode() + b"\0")
+
+    def handler(_se, api, original, args):
+        if mode == "timeout":
+            time.sleep(0.2)
+        calls.append({"api": api, "args": list(args), "sp": emu.get_stack_ptr()})
+        emu.mem_write(counter, struct.pack("<I", len(calls)))
+        if mode == "callback":
+            emu.api.load_api_handler("user32").setup_callback(callback, [3])
+        if mode == "handler_fault":
+            raise RuntimeError("hook failure")
+        return 0x13579
+
+    def install_hook():
+        se.add_api_hook(handler, dll, api_name, argc=1, call_conv=arch.CALL_CONV_CDECL)
+
+    if mode != "unknown":
+        se.add_api_hook(handler, dll, api_name, argc=0)
+    entry = emu.get_proc(dll, api_name)
+    resolver = emu.get_proc("kernel32", "GetProcAddress")
+    module = emu.get_mod_by_name(dll)
+    if architecture == "x86":
+        # push name; push HMODULE; call GetProcAddress; call returned EAX
+        code = (
+            b"\x68"
+            + struct.pack("<I", name)
+            + b"\x68"
+            + struct.pack("<I", module.base)
+            + b"\xb8"
+            + struct.pack("<I", resolver)
+            + b"\xff\xd0\xff\xd0"
+        )
+        stack_adjust = 0
+        epilogue = b"\x90\xc3"
+    else:
+        # Reserve Windows x64 shadow space and maintain call alignment.
+        code = (
+            b"\x48\x83\xec\x28\x48\xb9"
+            + struct.pack("<Q", module.base)
+            + b"\x48\xba"
+            + struct.pack("<Q", name)
+            + b"\x48\xb8"
+            + struct.pack("<Q", resolver)
+            + b"\xff\xd0\xff\xd0"
+        )
+        stack_adjust = 40
+        epilogue = b"\x90\x48\x83\xc4\x28\xc3"
+    if mode == "unknown":
+        # Give the unknown ABI an observable argument.
+        argument = 0x2468
+        setup = (
+            (b"\x68" + struct.pack("<I", argument))
+            if architecture == "x86"
+            else (b"\x48\xb9" + struct.pack("<Q", argument))
+        )
+        code = code[:-2] + setup + code[-2:]
+        if architecture == "x86":
+            stack_adjust = 4
+            epilogue = b"\x90\x83\xc4\x04\xc3"
+    if mode in ("budget", "timeout"):
+        # mov eax, entry; call eax; jmp back: call the API forever.
+        code = (
+            (b"\xb8" + struct.pack("<I", entry)) if architecture == "x86" else (b"\x48\xb8" + struct.pack("<Q", entry))
+        )
+        code += b"\xff\xd0"
+        epilogue = b"\xeb" + bytes([(-len(code) - 2) & 0xFF])
+        stack_adjust = 0
+    callback = caller + 64
+    se.mem_write(callback, b"\xb8\x63\0\0\0" + (b"\xc2\x04\x00" if architecture == "x86" else b"\xc3"))
+    redirect = caller + 96
+    se.mem_write(redirect, b"\xb8\x2a\0\0\0\xc3")
+    return_address = caller + len(code)
+    se.mem_write(caller, code + epilogue)
+    metadata = {
+        "caller": caller,
+        "entry": entry,
+        "counter": counter,
+        "return_address": return_address,
+        "stack_adjust": stack_adjust,
+        "redirect": redirect,
+        "callback": callback,
+    }
+    return metadata, install_hook
+
+
 @contextmanager
-def _api_target(tmp_path, config, architecture, mode):
+def _api_target(config: dict, architecture: str, mode: str) -> Iterator[ApiTarget]:
     config["limits"]["per_run_time"] = 0.5 if mode == "timeout" else 10
     config["limits"]["instructions"] = 17 if mode == "budget" else 1000
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    config_path = tmp_path / "config.json"
-    config_path.write_text(json.dumps(config))
-    metadata_path = tmp_path / "metadata.json"
-    result_path = tmp_path / "result.json"
-    port = _find_free_port()
-    proc = subprocess.Popen(
-        [
-            sys.executable,
-            "-c",
-            _SERVER_SCRIPT,
-            str(port),
-            str(config_path),
-            architecture,
-            str(metadata_path),
-            str(result_path),
-            mode,
-        ],
-        cwd=Path(__file__).resolve().parents[1],
-        env={**os.environ, "PYTHONUNBUFFERED": "1"},
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    client = None
-    try:
-        client = GdbRspClient(port, timeout=5)
-        assert client.query_halt_reason().startswith(("S05", "T05"))
-        yield ApiTarget(client, proc, architecture, json.loads(metadata_path.read_text()), result_path, metadata_path)
-    finally:
-        if client is not None:
-            client.close()
-        _stop_server(proc)
-        _, stderr = proc.communicate(timeout=5)
-        if stderr:
-            print(stderr.decode(errors="replace"))
+    calls: list[dict] = []
+    with _new_debuggee(config) as se:
+        metadata, install_hook = _load_api_caller(se, architecture, mode, calls)
+        with GdbTarget.start(se, lambda: se.run_shellcode(metadata["caller"])) as target:
+            client = GdbRspClient(target.port, timeout=5)
+            try:
+                assert client.query_halt_reason().startswith(("S05", "T05"))
+                yield ApiTarget(client, target, architecture, metadata, calls, install_hook)
+            finally:
+                client.close()
 
 
 @pytest.fixture(params=["x86", "x64"])
-def api_target(request, tmp_path, config):
-    with _api_target(tmp_path, config, request.param, "known") as target:
+def api_target(request, config):
+    with _api_target(config, request.param, "known") as target:
         yield target
 
 
 @pytest.fixture(params=["x86", "x64"])
-def unknown_api_target(request, tmp_path, config):
-    with _api_target(tmp_path, config, request.param, "unknown") as target:
+def unknown_api_target(request, config):
+    with _api_target(config, request.param, "unknown") as target:
         yield target
 
 
 @pytest.fixture
-def launch(tmp_path, config):
-    sessions = iter(range(1 << 16))
-
+def launch(config):
     def start(mode, architecture="x86"):
-        return _api_target(tmp_path / str(next(sessions)), config, architecture, mode)
+        return _api_target(copy.deepcopy(config), architecture, mode)
 
     return start
 
@@ -335,13 +294,7 @@ def _suspend_unknown_call(target):
 
 
 def _install_paused_hook(target):
-    target.metadata_path.with_suffix(".install").write_text("install")
-    ready = target.metadata_path.with_suffix(".ready")
-    deadline = time.monotonic() + 5
-    while not ready.exists():
-        assert target.proc.poll() is None, "server exited while installing the hook"
-        assert time.monotonic() < deadline, "server did not install the hook within 5 seconds"
-        time.sleep(0.01)
+    target.install_hook()
     assert target.counter() == 0
 
 
@@ -427,6 +380,7 @@ def test_gdb_instruction_budget_ignores_breakpoints_and_persists(launch):
     assert outcomes[0] == outcomes[1]
 
 
+@pytest.mark.slow
 def test_gdb_timeout_is_shared_across_resumes_and_excludes_debugger_pause(launch):
     with launch("timeout") as target:
         client = target.client

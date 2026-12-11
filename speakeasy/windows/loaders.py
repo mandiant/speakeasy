@@ -5,6 +5,7 @@ import ntpath
 import os
 import struct
 from bisect import bisect_right
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from types import SimpleNamespace
@@ -103,13 +104,69 @@ class ImportEntry:
     source: str = "static"
 
 
-@dataclass
+@dataclass(frozen=True)
 class ExportEntry:
     name: str | None
     address: int
     ordinal: int
     kind: str = "function"
     forwarder: str | None = None
+
+
+@dataclass(frozen=True, eq=False, slots=True)
+class ExportMap:
+    """
+    The exports of an image, by RVA, name and ordinal.
+
+    The first export at an RVA gives the kind of the entry at that RVA. A name or an ordinal that two
+    exports use selects the last export. ``stubs`` has the RVAs of the function exports that are not
+    forwarders, in the order of their stubs in a synthetic module. The copies of a cached synthetic
+    image share one map, so the map does not change.
+    """
+
+    entries: tuple[ExportEntry, ...]
+    first: Mapping[int, ExportEntry]
+    first_names: Mapping[int, str]
+    names: Mapping[str, int]
+    ordinals: Mapping[int, int]
+    rvas: tuple[int, ...]
+    stubs: tuple[int, ...]
+    stub_numbers: Mapping[int, int]
+    data: tuple[int, ...]
+
+    @classmethod
+    def from_exports(cls, exports: Iterable[ExportEntry]) -> ExportMap:
+        entries = tuple(exports)
+        first: dict[int, ExportEntry] = {}
+        first_names: dict[int, str] = {}
+        names: dict[str, int] = {}
+        ordinals: dict[int, int] = {}
+        stubs: list[int] = []
+        data: list[int] = []
+        for export in entries:
+            rva = export.address
+            if rva not in first:
+                first[rva] = export
+                if export.kind == "function" and not export.forwarder:
+                    stubs.append(rva)
+                elif export.kind == "data":
+                    data.append(rva)
+            name = export.name
+            if name:
+                first_names.setdefault(rva, name)
+                names[name] = rva
+            ordinals[export.ordinal] = rva
+        return cls(
+            entries,
+            first,
+            first_names,
+            names,
+            ordinals,
+            tuple(sorted(first)),
+            tuple(stubs),
+            {rva: number for number, rva in enumerate(stubs)},
+            tuple(data),
+        )
 
 
 IMAGE_REL_BASED_ABSOLUTE = 0
@@ -133,7 +190,8 @@ class LoadedImage:
     A loader returns the image at its preferred base, ``image_base``. The addresses are RVAs:
     the bases of the regions, the IAT slots, the exports, the entry points, the TLS callbacks
     and the TLS and resource directories. ``relocate_image`` returns a copy at a base, with
-    absolute addresses. ``relocations`` is None if the image can load only at its preferred base.
+    absolute addresses, but the exports stay RVAs, so that the copies share one export map.
+    ``relocations`` is None if the image can load only at its preferred base.
     """
 
     arch: int
@@ -144,7 +202,7 @@ class LoadedImage:
     image_size: int
     regions: list[MemoryRegion]
     imports: list[ImportEntry]
-    exports: list[ExportEntry]
+    exports: ExportMap
     entry_points: list[int]
     visible_in_peb: bool = True
     stack_size: int = 0x12000
@@ -191,7 +249,7 @@ def _write_image_base(image: LoadedImage, data: bytearray, base: int) -> None:
 
 def relocate_image(image: LoadedImage, base: int) -> LoadedImage:
     """
-    Return a copy of the image at ``base``, with absolute addresses.
+    Return a copy of the image at ``base``, with absolute addresses. The exports stay RVAs.
 
     If ``base`` is not the preferred base, add the difference to the value at each base relocation
     and write ``base`` in the ImageBase field of the PE header, as the Windows loader does.
@@ -205,8 +263,9 @@ def relocate_image(image: LoadedImage, base: int) -> LoadedImage:
     delta = base - image.image_base
     if delta and image.relocations is None:
         raise ValueError("Cannot rebase a guest PE without valid relocation data")
-    data = [bytearray(region.data) for region in image.regions]
+    data = [bytes(region.data) for region in image.regions]
     if delta:
+        buffers = [bytearray(region.data) for region in image.regions]
         regions = sorted(range(len(image.regions)), key=lambda i: image.regions[i].base)
         starts = [image.regions[i].base for i in regions]
         for relocation in image.relocations or ():
@@ -218,14 +277,15 @@ def relocate_image(image: LoadedImage, base: int) -> LoadedImage:
             position = bisect_right(starts, relocation.rva) - 1
             if position < 0 or relocation.rva + size > image.image_size:
                 raise ValueError("Base relocation lies outside the image")
-            buffer = data[regions[position]]
+            buffer = buffers[regions[position]]
             offset = relocation.rva - starts[position]
             # The part of the image after the data of the file is zeros.
             buffer.extend(bytes(max(0, offset + size - len(buffer))))
             value = int.from_bytes(buffer[offset : offset + size], "little") + delta
             buffer[offset : offset + size] = (value & ((1 << (8 * size)) - 1)).to_bytes(size, "little")
         if starts and starts[0] == 0:
-            _write_image_base(image, data[regions[0]], base)
+            _write_image_base(image, buffers[regions[0]], base)
+        data = [bytes(buffer) for buffer in buffers]
     resource_directory = image.resource_directory
     if resource_directory is not None:
         resource_directory = (base + resource_directory[0], resource_directory[1])
@@ -233,11 +293,10 @@ def relocate_image(image: LoadedImage, base: int) -> LoadedImage:
         image,
         image_base=base,
         regions=[
-            MemoryRegion(base + region.base, bytes(buffer), region.name, region.perms)
+            MemoryRegion(base + region.base, buffer, region.name, region.perms)
             for region, buffer in zip(image.regions, data)
         ],
         imports=[replace(entry, iat_address=base + entry.iat_address) for entry in image.imports],
-        exports=[replace(entry, address=base + entry.address) for entry in image.exports],
         entry_points=[base + rva for rva in image.entry_points],
         tls_callbacks=[base + rva for rva in image.tls_callbacks],
         tls_directory=None if image.tls_directory is None else base + image.tls_directory,
@@ -257,6 +316,7 @@ class RuntimeModule:
     def __init__(self, image: LoadedImage) -> None:
         self.load_states: dict[int, LoadState] = {}
         self._image: LoadedImage = image
+        self._exports: list[ExportEntry] | None = None
         self.base: int = image.image_base
         self.image_size: int = image.image_size
         self.ep: int = (image.entry_points[0] - image.image_base) if image.entry_points else 0
@@ -267,6 +327,8 @@ class RuntimeModule:
         self.stack_commit: int = image.stack_size
         self.visible_in_peb: bool = image.visible_in_peb
         self.name: str = image.name
+        # The file name of emu_path without its extension, in lowercase. get_mod_by_name compares it with each name.
+        self.file_stem: str = os.path.splitext(ntpath.basename(image.emu_path))[0].lower()
         self.sections: list[SectionEntry] = image.sections
         # The bytes of a guest image after the load, only if memory.strings is on.
         # get_mem_strings compares them with memory to find the strings that the guest writes in its image.
@@ -291,10 +353,17 @@ class RuntimeModule:
         return (self.base + self.ep) & ((1 << self.arch) - 1)
 
     def get_exports(self) -> list[ExportEntry]:
-        return self._image.exports
+        """Get the exports of the module, with absolute addresses."""
+        if self._exports is None:
+            base = self.base
+            self._exports = [
+                ExportEntry(e.name, base + e.address, e.ordinal, e.kind, e.forwarder)
+                for e in self._image.exports.entries
+            ]
+        return self._exports
 
     def get_export_by_name(self, name: str) -> ExportEntry | None:
-        for exp in self._image.exports:
+        for exp in self.get_exports():
             if exp.name == name:
                 return exp
         return None
@@ -558,14 +627,27 @@ class PeLoader:
                 symbol = SimpleNamespace(import_by_ordinal=ordinal, ordinal=value & 0xFFFF, name=name)
             yield slot_rva, symbol
 
-    def make_image(self) -> LoadedImage:
+    def make_image(self, pe: _PeParser | None = None) -> LoadedImage:
+        """
+        Make the image of the PE.
+
+        Args:
+            pe: the PE that the caller parsed from the same ``path`` or ``data``. If it is not given, the loader
+                parses the PE.
+
+        Raises:
+            ValueError: if the PE has an unsupported machine type, or headers or sections that do not fit the image.
+            pefile.PEFormatError: if pefile cannot parse the PE.
+        """
+
         class InventoryParser(_PeParser):
             # PeLoader reads the imports from the pefile entries. The _PeParser
             # version decodes names as UTF-8 and fails on other bytes.
             def _get_pe_imports(self):
                 return {}
 
-        pe = InventoryParser(path=self._path, data=self._data)
+        if pe is None:
+            pe = InventoryParser(path=self._path, data=self._data)
         supported = {(0x14C, 0x10B): _arch.ARCH_X86, (0x8664, 0x20B): _arch.ARCH_AMD64}
         if (pe.FILE_HEADER.Machine, pe.OPTIONAL_HEADER.Magic) not in supported:
             raise ValueError("Unsupported or inconsistent PE machine and optional-header magic")
@@ -617,7 +699,7 @@ class PeLoader:
                     raw = b""
                 if len(raw) == size:
                     delay_raw = raw
-        mapped_image: bytes | bytearray = pe.get_mapped_image()[: pe.image_size]
+        mapped_image: bytes | bytearray = pe.mapped_image[: pe.image_size]
         if delay_raw:
             mapped_image = bytearray(mapped_image)
             mapped_image[delay_rva : delay_rva + len(delay_raw)] = delay_raw
@@ -846,7 +928,7 @@ class PeLoader:
             image_size=pe.image_size,
             regions=[region],
             imports=imports,
-            exports=exports,
+            exports=ExportMap.from_exports(exports),
             entry_points=entry_points,
             visible_in_peb=True,
             stack_size=max(pe.OPTIONAL_HEADER.SizeOfStackReserve or 0, 0x12000),
@@ -883,7 +965,7 @@ class ShellcodeLoader:
             image_size=len(self._data),
             regions=[region],
             imports=[],
-            exports=[],
+            exports=ExportMap.from_exports(()),
             entry_points=[],
             visible_in_peb=False,
             relocations=[],

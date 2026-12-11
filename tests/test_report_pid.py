@@ -4,6 +4,8 @@ import pytest
 
 from speakeasy import Speakeasy
 
+pytestmark = pytest.mark.fast
+
 
 @pytest.mark.parametrize("kind", ["dll", "shellcode"])
 def test_pid_is_the_container_process_for_a_dll_or_shellcode(config, load_test_bin, kind):

@@ -3,6 +3,7 @@ import struct
 import pytest
 
 from speakeasy import Speakeasy, common
+from speakeasy.memmgr import RegionProtection
 from speakeasy.profiler_events import ApiEvent, EventType
 from speakeasy.windows.winemu import get_page_protection_runs
 from speakeasy.winenv.defs.enums import PAGE_PROTECTION_FLAGS
@@ -19,25 +20,25 @@ RW = common.PERM_MEM_RW
 def test_runs_merge_contiguous_pages_with_equal_perms():
     page_perms = {0x1000: RX, 0x2000: RX, 0x3000: RX, 0x4000: RW, 0x5000: RW}
     assert get_page_protection_runs(page_perms, PAGE) == [
-        (0x1000, 0x3000, RX),
-        (0x4000, 0x2000, RW),
+        RegionProtection(0x1000, 0x3000, RX),
+        RegionProtection(0x4000, 0x2000, RW),
     ]
 
 
 def test_runs_split_at_gaps_and_ignore_insertion_order():
     page_perms = {0x5000: RX, 0x1000: RX, 0x2000: RX}
     assert get_page_protection_runs(page_perms, PAGE) == [
-        (0x1000, 0x2000, RX),
-        (0x5000, 0x1000, RX),
+        RegionProtection(0x1000, 0x2000, RX),
+        RegionProtection(0x5000, 0x1000, RX),
     ]
 
 
 def test_runs_keep_perm_changes_separate():
     page_perms = {0x1000: RX, 0x2000: RW, 0x3000: RX}
     assert get_page_protection_runs(page_perms, PAGE) == [
-        (0x1000, 0x1000, RX),
-        (0x2000, 0x1000, RW),
-        (0x3000, 0x1000, RX),
+        RegionProtection(0x1000, 0x1000, RX),
+        RegionProtection(0x2000, 0x1000, RW),
+        RegionProtection(0x3000, 0x1000, RX),
     ]
 
 

@@ -262,6 +262,7 @@ def test_snapshot_limit_shows_on_the_region(config):
     assert region.limit_reached is True
 
 
+@pytest.mark.slow
 def test_delphi_object_instance_page_has_a_snapshot_of_each_new_thunk(config):
     # A Delphi program that keeps window procedure thunks (MakeObjectInstance) in one
     # VirtualAlloc page. Each thunk is "call base+4" and then the method that it calls.
@@ -269,6 +270,8 @@ def test_delphi_object_instance_page_has_a_snapshot_of_each_new_thunk(config):
     if not path.exists():
         pytest.skip(f"missing sample: {path}")
     config["memory"]["dynamic_code_contents"]["enabled"] = True
+    # The program binds the thunks that the test checks in its first 2000 API calls.
+    config["limits"]["api_calls"] = 2000
     with Speakeasy(config=config) as se:
         module = se.load_module(str(path))
         se.run_module(module)

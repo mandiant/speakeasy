@@ -5,6 +5,8 @@ from speakeasy import Speakeasy
 from speakeasy.config import SpeakeasyConfig, get_default_config_dict
 from speakeasy.errors import ConfigError
 
+pytestmark = pytest.mark.fast
+
 
 def test_validation_rejects_invalid_engine():
     conf = get_default_config_dict()

@@ -8,6 +8,8 @@ from speakeasy.windows.objman import HandleAllocator
 from speakeasy.windows.regman import RegistryManager, RegValue
 from speakeasy.winenv.defs.enums import REG_VALUE_TYPE
 
+pytestmark = pytest.mark.fast
+
 
 def test_config_values_have_type_codes(config: dict[str, Any]) -> None:
     table = HandleTable(HandleAllocator(), release=lambda obj: None)

@@ -121,6 +121,7 @@ def test_get_subkeys_lists_each_child_once() -> None:
     assert regman.get_subkeys(parent) == ["A"]
 
 
+@pytest.mark.fast
 def test_reg_create_key_returns_a_handle_to_the_subkey(dll_emu: Speakeasy) -> None:
     phk = alloc(dll_emu, b"\x00" * 4)
     rv, _ = call(dll_emu, "advapi32", "RegCreateKeyA", [HKEY_CURRENT_USER, alloc(dll_emu, b"Software\\Evil\x00"), phk])

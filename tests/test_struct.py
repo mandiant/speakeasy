@@ -6,7 +6,9 @@ from typing import Annotated, Any
 import pytest
 
 import speakeasy.winenv.defs.nt.ntoskrnl as ntdefs
-from speakeasy.struct import EmuStruct, Ptr
+from speakeasy.struct import EmuStruct, EmuStructException, Ptr
+
+pytestmark = pytest.mark.fast
 
 EXPECTED_32BIT_BYTES = (
     b"\x01\x01\x02\x02\x03\x03\x03\x03\x04\x04\x04\x04\x05\x05"
@@ -160,3 +162,12 @@ class EXTENDED_POINT(POINT):
 
 def test_class_level_fields_of_a_base_class_come_first() -> None:
     assert [name for name, _ in EXTENDED_POINT(4).get_cstruct()._fields_] == ["x", "y", "z"]
+
+
+class SIZED(EmuStruct):
+    sizeof: Annotated[int, ct.c_uint32]
+
+
+def test_field_with_the_name_of_a_struct_method_raises() -> None:
+    with pytest.raises(EmuStructException, match="sizeof"):
+        SIZED(4)

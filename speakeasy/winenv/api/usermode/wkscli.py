@@ -21,7 +21,6 @@ class Wkscli(api.ApiHandler):
 
     def __init__(self, emu):
         super().__init__(emu)
-        super().__get_hook_attrs__(self)
 
     @apihook("NetGetJoinInformation", argc=3)
     def NetGetJoinInformation(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):

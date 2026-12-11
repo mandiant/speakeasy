@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 import ctypes as ct
 import functools
 
@@ -117,7 +118,18 @@ class EmuEngine:
         # Unicorn can call a removed hook until the current block ends, so keep the callbacks of the hooks that
         # hook_remove removed until emu_start returns.
         self._removed_callbacks: list[ct._CFunctionType] = []
+        # Unicorn translates code and fills its TLB only in emu_start. Before the first start, nothing is to drop.
+        self._started: bool = False
         self.timer: StartTimer = StartTimer(self.stop)
+        # A sorted copy of the Unicorn regions as (begin, end, perms), with ``end`` inclusive, and their begin
+        # addresses for bisect. Speakeasy asks for the regions often, for example to find a free range or to get the
+        # protection of an address, and ``Uc.mem_regions`` makes one ctypes object for each region. Only mem_map,
+        # mem_unmap and mem_protect of this class change the Unicorn regions, and they change the copy in the same
+        # way as Unicorn: a map adds one region, and an unmap or a protect first splits the regions at the two ends
+        # of its range. Code that calls the map methods of ``Uc`` directly makes the copy incorrect. A test compares
+        # the copy with ``Uc.mem_regions``.
+        self._regions: list[tuple[int, int, int]] = []
+        self._begins: list[int] = []
 
         self.regs: dict[int, int] = {
             arch.X86_REG_EAX: u.UC_X86_REG_EAX,
@@ -222,6 +234,9 @@ class EmuEngine:
             raise EngineError("Invalid bitness")
 
         self.emu = uc.Uc(_arch, _mode)
+        self._regions = []
+        self._begins = []
+        self._started = False
         self.mode = _mode
         # A probe creates a Unicorn instance, and that can make a running start with a timeout
         # stop as timed out. Probe now, while nothing runs.
@@ -249,23 +264,55 @@ class EmuEngine:
         """Map memory in the engine."""
         assert self.emu is not None
         perm = self.perms.get(perms, uc.UC_PROT_ALL)
-        return self.emu.mem_map(base, size, perm)
+        result = self.emu.mem_map(base, size, perm)
+        i = bisect.bisect_left(self._begins, base)
+        self._regions.insert(i, (base, base + size - 1, perm))
+        self._begins.insert(i, base)
+        return result
 
     def mem_unmap(self, addr, size):
         """Unmap memory in the engine."""
         assert self.emu is not None
-        return self.emu.mem_unmap(addr, size)
+        result = self.emu.mem_unmap(addr, size)
+        first, last = self._split_regions(addr, size)
+        del self._regions[first:last]
+        del self._begins[first:last]
+        return result
 
-    def mem_regions(self):
-        """Get the mapped regions of the engine."""
-        assert self.emu is not None
-        return self.emu.mem_regions()
+    def _split_regions(self, addr: int, size: int) -> tuple[int, int]:
+        """Split the regions at ``addr`` and ``addr + size``, and get the index range of the regions between."""
+        for point in (addr, addr + size):
+            i = bisect.bisect_right(self._begins, point) - 1
+            if i >= 0:
+                begin, end, perms = self._regions[i]
+                if begin < point <= end:
+                    self._regions[i : i + 1] = [(begin, point - 1, perms), (point, end, perms)]
+                    self._begins.insert(i + 1, point)
+        return bisect.bisect_left(self._begins, addr), bisect.bisect_left(self._begins, addr + size)
+
+    def mem_regions(self, start: int = 0) -> tuple[tuple[int, int, int], ...]:
+        """
+        Get the (begin, end, perms) of each mapped region that ends at or after ``start``, in address order.
+
+        ``end`` is inclusive.
+        """
+        i = bisect.bisect_right(self._begins, start) - 1
+        if i < 0 or self._regions[i][1] < start:
+            i += 1
+        return tuple(self._regions[i:])
+
+    def get_region(self, address: int) -> tuple[int, int, int] | None:
+        """Get the (begin, end, perms) of the region that holds ``address``, or ``None`` if it is unmapped."""
+        i = bisect.bisect_right(self._begins, address) - 1
+        if i >= 0 and address <= self._regions[i][1]:
+            return self._regions[i]
+        return None
 
     def mem_write(self, addr, data):
         """Write data into the address space of the engine."""
         assert self.emu is not None
         result = self.emu.mem_write(addr, data)
-        if data:
+        if data and self._started:
             # Drop the translated code of the range, so that the guest runs the new bytes.
             self.emu.ctl_remove_cache(addr, addr + len(data))
         return result
@@ -280,10 +327,15 @@ class EmuEngine:
         assert self.emu is not None
         perm = self.perms.get(perms, uc.UC_PROT_ALL)
         result = self.emu.mem_protect(addr, size, perm)
-        # Unicorn keeps translations and TLB entries made under the old protections,
-        # which would let code run or memory be read that the new ones deny.
-        self.invalidate_translations(addr, addr + size)
-        self.emu.ctl(uc.UC_CTL_TLB_FLUSH, uc.UC_CTL_IO_WRITE)
+        first, last = self._split_regions(addr, size)
+        for i in range(first, last):
+            begin, end, _ = self._regions[i]
+            self._regions[i] = (begin, end, perm)
+        if self._started:
+            # Unicorn keeps translations and TLB entries made under the old protections,
+            # which would let code run or memory be read that the new ones deny.
+            self.invalidate_translations(addr, addr + size)
+            self.emu.ctl(uc.UC_CTL_TLB_FLUSH, uc.UC_CTL_IO_WRITE)
         return result
 
     def clear_exception_state(self):
@@ -315,7 +367,7 @@ class EmuEngine:
         """Drop the translated code of [begin, end), so that the next run of it uses the current hooks."""
         assert self.emu is not None
         # Unicorn rejects an empty range with UC_ERR_ARG, and an empty range has no translated code.
-        if begin < end:
+        if begin < end and self._started:
             self.emu.ctl_remove_cache(begin, end)
 
     def flush_translations(self):
@@ -361,6 +413,7 @@ class EmuEngine:
             count = 0
         if timeout:
             self.timer.arm(timeout)
+        self._started = True
         try:
             return self.emu.emu_start(addr, UNREACHABLE_ADDRESS, count=count)
         finally:
@@ -431,6 +484,7 @@ class EmuEngine:
         self._removed_callbacks.append(self._callbacks.pop(hid))
 
     def close(self):
+        self.timer.close()
         if self.emu is None:
             return
         for hid in list(self._callbacks):

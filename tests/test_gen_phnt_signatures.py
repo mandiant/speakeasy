@@ -10,6 +10,8 @@ import pytest
 
 from speakeasy.winenv.api import sigdb
 
+pytestmark = pytest.mark.fast
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 GENERATOR = REPO_ROOT / "scripts" / "gen_phnt_signatures.py"
 

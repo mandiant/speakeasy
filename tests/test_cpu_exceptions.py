@@ -125,6 +125,7 @@ def test_exception_event_at_code_that_does_not_disassemble_has_no_instruction(co
     assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
 
 
+@pytest.mark.slow
 def test_general_protection_fault_reports_the_faulting_instruction(config, load_test_bin):
     """
     0260bad6 (x86) decrypts its code in place, then runs a far call under an SEH handler.
@@ -149,6 +150,7 @@ def test_general_protection_fault_reports_the_faulting_instruction(config, load_
     assert seen == [(STATUS_ACCESS_VIOLATION, 0x40F231, 0x40F231)]
 
 
+@pytest.mark.fast
 def test_into_with_overflow_raises_integer_overflow(config):
     """``into`` is a trap: the handler sees the address after it, as in Wine."""
     setup = b"\xb0\x7f\x04\x01"  # mov al, 0x7f; add al, 1: sets OF
@@ -523,6 +525,7 @@ def test_handler_that_reads_its_return_address_returns(config):
         assert run.return_value == 42
 
 
+@pytest.mark.slow
 def test_contributory_exception_can_repeat(config, load_test_bin):
     """
     0260bad6 (x86): the SEH handler of the far call runs a far jump under the same handler.

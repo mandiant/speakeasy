@@ -31,8 +31,6 @@ class Fwpkclnt(api.ApiHandler):
     def __init__(self, emu):
         super().__init__(emu)
 
-        self.funcs = {}
-        self.data = {}
         self.sessions: dict[int, str] = {}
         self.injections: dict[int, str] = {}
         self.sublayers: dict[str, dict[str, Any]] = {}
@@ -42,8 +40,6 @@ class Fwpkclnt(api.ApiHandler):
         self.emu = emu
 
         self.fwp = fwp
-
-        super().__get_hook_attrs__(self)
 
     def new_session(self):
         # stub

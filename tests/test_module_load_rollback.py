@@ -4,7 +4,7 @@ import pytest
 
 from speakeasy import Speakeasy
 from speakeasy.errors import WindowsEmuError
-from speakeasy.windows.loaders import ExportEntry, LoadedImage, MemoryRegion
+from speakeasy.windows.loaders import ExportEntry, ExportMap, LoadedImage, MemoryRegion
 
 
 @pytest.fixture
@@ -32,7 +32,7 @@ def guest_image(emu, name, base):
             MemoryRegion(0x1000, b"\xc3", ".text", 5),
         ],
         imports=[],
-        exports=[ExportEntry("GuestStep", 0x1000, 1)],
+        exports=ExportMap.from_exports([ExportEntry("GuestStep", 0x1000, 1)]),
         entry_points=[],
     )
 

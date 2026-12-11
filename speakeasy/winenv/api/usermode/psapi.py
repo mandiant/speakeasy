@@ -19,9 +19,6 @@ class Psapi(api.ApiHandler):
 
     def __init__(self, emu):
         super().__init__(emu)
-        self.funcs = {}
-        self.data = {}
-        super().__get_hook_attrs__(self)
 
     def _get_process(self, hProcess) -> objman.Process | None:
         """Get the process of a process handle, else None."""

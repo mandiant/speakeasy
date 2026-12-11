@@ -4,6 +4,8 @@ import pytest
 
 from speakeasy.windows.api_registry import module_name
 
+pytestmark = pytest.mark.fast
+
 
 @pytest.mark.parametrize(
     "name, expected",

@@ -135,6 +135,7 @@ def get_file_information(se: Speakeasy, hnd: int) -> tuple[int, k32defs.BY_HANDL
     return rv, se.mem_cast(info, addr)
 
 
+@pytest.mark.fast
 def test_get_file_information_by_handle_describes_the_file(emu: Speakeasy) -> None:
     hnd = open_file(emu, "c:\\windows\\system32\\cmd.exe")
     rv, info = get_file_information(emu, hnd)

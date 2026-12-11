@@ -114,13 +114,9 @@ class Ntoskrnl(api.ApiHandler):
     def __init__(self, emu):
         super().__init__(emu)
 
-        self.funcs = {}
-        self.data = {}
         self.emu = emu
 
         self.win = ntos
-
-        super().__get_hook_attrs__(self)
 
     @impdata("IoDriverObjectType")
     def IoDriverObjectType(self, ptr):
@@ -1642,7 +1638,7 @@ class Ntoskrnl(api.ApiHandler):
         base = addr & ~page_mask
         region_size = ((addr + size + page_mask) & ~page_mask) - base
         # get_first_unmapped also returns the start of the range when the first page is unmapped.
-        mapped = any(start <= base <= end for start, end, _ in emu.get_mem_regions())
+        mapped = emu.get_mem_region(base) is not None
         if not mapped or get_first_unmapped(emu, base, region_size) != base:
             return ddk.STATUS_CONFLICTING_ADDRESSES
 

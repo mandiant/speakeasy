@@ -31,7 +31,7 @@ from speakeasy.binemu import BinaryEmulator
 from speakeasy.config import parse_start_time
 from speakeasy.errors import FileSystemEmuError, OutOfMemoryError, WindowsEmuError
 from speakeasy.gdb import GdbServer, ResumeAction, StopReason
-from speakeasy.memmgr import MemMap
+from speakeasy.memmgr import MemMap, RegionProtection, get_protection_regions
 from speakeasy.profiler import GuestCallbackFrame, MemAccess, Run
 from speakeasy.profiler_events import ApiArg, ApiArgType, EventType, NetTrafficProtocol, NetTrafficType, TracePosition
 from speakeasy.report import AccessType, ApiLoop, Arch, ErrorInfo, ErrorType, FileType, RegionInfo, RunType
@@ -65,6 +65,7 @@ from speakeasy.windows.handles import (
 from speakeasy.windows.ioman import IoManager
 from speakeasy.windows.loaders import (
     ExportEntry,
+    LoadedImage,
     LoadState,
     PeLoader,
     RuntimeModule,
@@ -156,7 +157,7 @@ class SuspendedApiCall:
     """
     The guest called an API. The run loop calls the handler of the API next.
 
-    The stack pointer, the return address and the code of the API are the values when the guest fetched the token.
+    The stack pointer, the return address and the code of the API are the values when the guest fetched the API trap.
     If a debugger changes one of them, the emulator drops the exit, and the guest runs the code of the API again.
     """
 
@@ -275,17 +276,17 @@ def _module_type_from_path(path: str, default: str = "dll") -> str:
     return default
 
 
-def get_page_protection_runs(page_perms: dict[int, int], page_size: int) -> list[tuple[int, int, int]]:
-    """Merge the permissions of single pages into (base, size, perms) ranges of adjacent pages with equal perms."""
-    runs: list[tuple[int, int, int]] = []
-    for page_base in sorted(page_perms):
-        perms = page_perms[page_base]
+def get_page_protection_runs(page_perms: dict[int, int], page_size: int) -> list[RegionProtection]:
+    """Merge the permissions of single pages, by offset, into ranges of adjacent pages with equal perms."""
+    runs: list[RegionProtection] = []
+    for offset in sorted(page_perms):
+        perms = page_perms[offset]
         if runs:
-            run_base, run_size, run_perms = runs[-1]
-            if run_perms == perms and run_base + run_size == page_base:
-                runs[-1] = (run_base, run_size + page_size, perms)
+            last = runs[-1]
+            if last.perms == perms and last.offset + last.size == offset:
+                runs[-1] = RegionProtection(last.offset, last.size + page_size, perms)
                 continue
-        runs.append((page_base, page_size, perms))
+        runs.append(RegionProtection(offset, page_size, perms))
     return runs
 
 
@@ -586,9 +587,8 @@ class WindowsEmulator(BinaryEmulator):
         with self.allocations_from(winemu.MACHINE_BASE):
             self.init_machine_structures()
             self.is_machine_ready = True
-            for entry in tuple(self.api_registry.entries.values()):
-                if entry.export.kind == "data":
-                    self._initialize_api_data(entry)
+            for entry in tuple(self.api_registry.data_entries):
+                self._initialize_api_data(entry)
 
     @abstractmethod
     def init_machine_structures(self) -> None:
@@ -1314,7 +1314,7 @@ class WindowsEmulator(BinaryEmulator):
         The exit is the call of an API, the return of a guest callback, or the return of the run.
         """
         pc = self.get_pc()
-        entry = self.api_registry.traps.get(pc)
+        entry = self.api_registry.get_trap_entry(pc)
         if entry is not None:
             return self._get_suspended_api_call(entry)
         run = self.curr_run
@@ -2100,21 +2100,16 @@ class WindowsEmulator(BinaryEmulator):
     def get_mod_by_name(self, name):
         name_lower = name.lower()
         for mod in self.modules:
-            mod_name = ntpath.basename(mod.emu_path)
-            base_name = os.path.splitext(mod_name)[0]
-            if base_name.lower() == name_lower:
-                return mod
-            if mod.name and mod.name.lower() == name_lower:
+            if mod.file_stem == name_lower or (mod.name and mod.name.lower() == name_lower):
                 return mod
         return None
 
     def get_peb_modules(self):
         return [mod for mod in self.modules if mod.visible_in_peb]
 
-    def _set_input_metadata(self, path, data):
+    def _set_input_metadata(self, pe: winemu._PeParser) -> None:
         if not self.profiler:
             return
-        pe = winemu._PeParser(path=path, data=data, fast_load=True)
         file_type = None
         if pe.is_driver():
             file_type = FileType.DRIVER
@@ -2200,12 +2195,16 @@ class WindowsEmulator(BinaryEmulator):
             self.dep_enabled = is_dep_enabled(image)
         # A synthetic module keeps the protection of its sections, so that a jump into its data faults.
         dep = image.source != "synthetic"
+        # The parts are writable until the loader has written the sections, the stubs and the import
+        # addresses. Unicorn changes the protection of a read-only region before and after each write to it.
+        protections = self._get_section_protections(image)
         base = self.mem_map(
             image.image_size,
             base=base or None,
             tag=f"emu.module.{image.name}",
             process=self.get_current_process() if self.is_kernel_mode else None,
             dep=dep,
+            protections=[RegionProtection(p.offset, p.size, p.perms | common.PERM_MEM_WRITE) for p in protections],
         )
         if not requested_base:
             image = relocate_image(image, base)
@@ -2238,31 +2237,13 @@ class WindowsEmulator(BinaryEmulator):
             self.mem_write(imp.iat_address, encoded)
             self.module_loader.import_bindings[imp.iat_address] = address
 
-        for entry in tuple(self.api_registry.entries.values()):
-            if entry.export.kind == "data":
-                self._initialize_api_data(entry)
+        map_size = (image.image_size + self.page_size - 1) & ~(self.page_size - 1)
+        for region in get_protection_regions(map_size, common.PERM_MEM_RWX, protections):
+            if not region.perms & common.PERM_MEM_WRITE:
+                self.mem_protect(base + region.offset, region.size, region.perms, dep=dep)
 
-        if image.sections and image.module_type != "shellcode":
-            first_rva = min(section.virtual_address for section in image.sections)
-            if first_rva:
-                self.mem_protect(
-                    mod.base, (first_rva + self.page_size - 1) & ~(self.page_size - 1), common.PERM_MEM_READ, dep=dep
-                )
-            page_perms: dict[int, int] = {}
-            for section in image.sections:
-                start = (mod.base + section.virtual_address) & ~(self.page_size - 1)
-                end = (mod.base + section.virtual_address + section.virtual_size + self.page_size - 1) & ~(
-                    self.page_size - 1
-                )
-                # Sections can be smaller than a page, and two sections can share a page. Merge the
-                # permissions of each page, so that a small read-only section does not remove the
-                # write or execute permission of an earlier section on the same page.
-                for page in range(start, end, self.page_size):
-                    page_perms[page] = page_perms.get(page, 0) | section.perms
-            # Each mem_protect call of Unicorn splits a region, and the cost of a call grows with the
-            # number of regions. So protect each range of adjacent pages with equal perms in one call.
-            for start, length, perms in get_page_protection_runs(page_perms, self.page_size):
-                self.mem_protect(start, length, perms, dep=dep)
+        for entry in tuple(self.api_registry.data_entries):
+            self._initialize_api_data(entry)
 
         if image.source in ("guest_pe", "guest_shellcode") and self.profiler and self.config.memory.strings:
             mod.loaded_data = bytes(self.mem_read(mod.base, mod.image_size))
@@ -2276,6 +2257,33 @@ class WindowsEmulator(BinaryEmulator):
             self.module_loader.shared_peb_modules.add(mod.base)
         self._add_module_to_current_peb(mod)
         return mod
+
+    def _get_section_protections(self, image: LoadedImage) -> list[RegionProtection]:
+        """
+        Get the protections of the parts of an image map. The headers are read-only.
+
+        The headers and the first section can share a page. A later part overrides an earlier part on that page.
+        """
+        if not image.sections or image.module_type == "shellcode":
+            return []
+        page_mask = self.page_size - 1
+        protections = []
+        first_rva = min(section.virtual_address for section in image.sections)
+        if first_rva:
+            protections.append(RegionProtection(0, (first_rva + page_mask) & ~page_mask, common.PERM_MEM_READ))
+        page_perms: dict[int, int] = {}
+        for section in image.sections:
+            start = section.virtual_address & ~page_mask
+            end = (section.virtual_address + section.virtual_size + page_mask) & ~page_mask
+            # Sections can be smaller than a page, and two sections can share a page. Merge the
+            # permissions of each page, so that a small read-only section does not remove the
+            # write or execute permission of an earlier section on the same page.
+            for page in range(start, end, self.page_size):
+                page_perms[page] = page_perms.get(page, 0) | section.perms
+        # Each part becomes a region of Unicorn, and the cost of each map or protect call grows with the number
+        # of regions. So give one part to each range of adjacent pages with equal perms.
+        protections += get_page_protection_runs(page_perms, self.page_size)
+        return protections
 
     def get_system_root(self):
         """Get the path of the "SYSTEMROOT" environment variable."""
@@ -2703,7 +2711,7 @@ class WindowsEmulator(BinaryEmulator):
 
     def _intercept_api_trap(self, access, address, size):
         """
-        Record the native exit of a fetch from a return address or an API token, and fault other token accesses.
+        Record the native exit of a fetch from a return address or an API trap, and fault other trap accesses.
 
         Return True if the access is one of these, so that the other hooks for invalid memory do not run.
         """
@@ -2714,7 +2722,7 @@ class WindowsEmulator(BinaryEmulator):
             if address == winemu.GUEST_CALLBACK_RETURN_ADDR and self.curr_run and self.curr_run.guest_callbacks:
                 self._record_exit(CallbackReturn())
                 return True
-            entry = self.api_registry.traps.get(address)
+            entry = self.api_registry.get_trap_entry(address)
             if entry is not None:
                 self._record_exit(self._get_suspended_api_call(entry))
                 return True
@@ -3351,13 +3359,12 @@ class WindowsEmulator(BinaryEmulator):
     def _get_writable_size(self, addr: int, size: int) -> int:
         """Get the number of bytes at ``addr``, up to ``size``, that the guest can write without a fault."""
         write = self.emu_eng.perms[common.PERM_MEM_WRITE]
-        regions = self.get_mem_regions()
         end = addr
         while end < addr + size:
-            last = next((last for first, last, perms in regions if first <= end <= last and perms & write), None)
-            if last is None:
+            region = self.get_mem_region(end)
+            if region is None or not region[2] & write:
                 break
-            end = last + 1
+            end = region[1] + 1
         return min(end, addr + size) - addr
 
     def _zero_fill_out_params(self, sig: sigdb.FuncSig, values: list[int], ptr_size: int) -> None:
@@ -3876,19 +3883,18 @@ class WindowsEmulator(BinaryEmulator):
         Get a copy of the symbols as {address: (dll, name)}.
 
         If two symbols have the same address, the API registry entry wins.
-        The result does not include forwarder strings or API tokens.
+        The result does not include forwarder strings or API traps.
         """
+        registry = self.api_registry
         symbols = {
             address: value
             for address, value in self.symbols.items()
-            if not self.api_registry.overlaps_traps(address)
-            and not (
-                address in self.api_registry.entries and self.api_registry.entries[address].export.forwarder is not None
-            )
+            if not registry.overlaps_traps(address)
+            and ((entry := registry.get_entry(address)) is None or entry.export.forwarder is None)
         }
         symbols.update(
-            (address, (entry.dll, entry.name))
-            for address, entry in self.api_registry.entries.items()
+            (entry.address, (entry.dll, entry.name))
+            for entry in registry.get_entries()
             if entry.export.forwarder is None
         )
         return symbols
@@ -3917,7 +3923,7 @@ class WindowsEmulator(BinaryEmulator):
 
     def _get_exact_symbol(self, address: int) -> str | None:
         """Get the symbol whose address is ``address`` as "dll.name", or None. An address inside an API is no symbol."""
-        entry = self.api_registry.entries.get(address)
+        entry = self.api_registry.get_entry(address)
         if entry is not None:
             return entry.symbol
         if self.api_registry.overlaps_traps(address):
@@ -3998,7 +4004,7 @@ class WindowsEmulator(BinaryEmulator):
     def _handle_prot_fetch(self, emu, address, size, value):
         """Handle a fetch from memory without execute permission."""
         # Without a debugger, the guest can run code in its own memory without execute permission.
-        # A fetch from a synthetic module or the token range, or any fetch with a debugger, is a fault.
+        # A fetch from a synthetic module or the trap range, or any fetch with a debugger, is a fault.
         module = self.get_mod_from_addr(address)
         if (
             not self._should_stop_on_faults
@@ -4008,7 +4014,9 @@ class WindowsEmulator(BinaryEmulator):
             if module is not None and module._image.source == "guest_pe":
                 # A change of protection while Unicorn handles this fetch can make
                 # the current translation incorrect. Change the protection after Unicorn stops.
-                native_perms = next(perms for start, end, perms in self.get_mem_regions() if start <= address <= end)
+                region = self.get_mem_region(address)
+                assert region is not None
+                native_perms = region[2]
                 perms = next(perms for perms, native in self.emu_eng.perms.items() if native == native_perms)
                 page = address & ~(self.page_size - 1)
                 self._record_exit(ExecRecovery(page, perms | common.PERM_MEM_EXEC))
@@ -4078,7 +4086,7 @@ class WindowsEmulator(BinaryEmulator):
         ``ApiRegistry`` adds this hook on each synthetic module when ``memory.accesses`` is set. Then
         ``_hook_code_tracing`` keeps the address of the last instruction in ``prev_pc``.
         """
-        entry = self.api_registry.entries.get(addr)
+        entry = self.api_registry.get_entry(addr)
         # prev_pc is 0 when Unicorn starts at the API entry, for example after a debugger step or a breakpoint
         # there. The hook ran at the entry before that stop, so keep the call site that it recorded.
         if entry is not None and entry.trap is not None and self.prev_pc:

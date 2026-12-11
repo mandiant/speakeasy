@@ -22,7 +22,6 @@ class Mfc42(api.ApiHandler):
     def __init__(self, emu):
         super().__init__(emu)
         self.module_states: dict[Process, int] = {}
-        super().__get_hook_attrs__(self)
 
     # The x86 ordinal names give ordinal 1168. The hook gives no ordinal, because ordinal 1168
     # of the x64 mfc42.dll is a different function.

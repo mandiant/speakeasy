@@ -15,6 +15,8 @@ from speakeasy.errors import ApiEmuError
 from speakeasy.winenv.api import sigdb, winapi
 from speakeasy.winenv.api.api import ApiHandler
 
+pytestmark = pytest.mark.fast
+
 # Hooks whose argc intentionally differs from the documented prototype.
 # Add an entry with a justification if a deviation is deliberate.
 KNOWN_DEVIATIONS: dict[tuple[str, str], str] = {}

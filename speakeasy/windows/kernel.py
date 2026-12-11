@@ -12,6 +12,7 @@ from speakeasy.errors import KernelEmuError
 from speakeasy.profiler import Run
 from speakeasy.report import RunType
 from speakeasy.windows import objman
+from speakeasy.windows.common import _PeParser
 from speakeasy.windows.handles import HandleTable
 from speakeasy.windows.loaders import PeLoader, RuntimeModule
 from speakeasy.windows.winemu import WindowsEmulator, get_export_aliases
@@ -89,7 +90,8 @@ class WinKernelEmulator(WindowsEmulator):
         self.setup_kernel_mode()
         self.setup_user_shared_data()
 
-    def load_module(self, path=None, data=None, filename=None) -> RuntimeModule:
+    def load_module(self, pe: _PeParser, path=None, data=None, filename=None) -> RuntimeModule:
+        """Load the input driver. ``pe`` is the PE that the caller parsed from ``path`` or ``data``."""
         if filename:
             file_name = ntpath.basename(filename)
             mod_name = os.path.splitext(file_name)[0]
@@ -107,11 +109,11 @@ class WinKernelEmulator(WindowsEmulator):
             mod_name = hashlib.sha256(data).hexdigest()
             file_name = f"{mod_name}.sys"
 
-        self._set_input_metadata(path, data)
+        self._set_input_metadata(pe)
 
         emu_path = f"{self.get_system_root()}system32\\drivers\\{file_name}"
 
-        image = PeLoader(path=path, data=data).make_image()
+        image = PeLoader(path=path, data=data).make_image(pe)
         image.name = mod_name
         image.emu_path = emu_path
 
