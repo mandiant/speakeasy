@@ -76,6 +76,7 @@ def test_x86_ex_allocate_pool2_reads_the_64_bit_flags(driver_emu: Speakeasy) -> 
     assert get_kernel_emu(driver_emu).pool_allocs[-1] == (addr, ddk.POOL_TYPE.PagedPool, 0x10, "Task")
 
 
+@pytest.mark.fast
 def test_x64_ex_allocate_pool2_reads_the_flags_slot(driver64_emu: Speakeasy) -> None:
     pool_flag_non_paged = 0x40
     addr, displays = call(driver64_emu, "ntoskrnl", "ExAllocatePool2", [pool_flag_non_paged, 0x10, 0x6B736154, 0])
@@ -104,6 +105,7 @@ def test_allshl_shifts_edx_eax_by_cl(driver_emu: Speakeasy, value: int, count: i
     assert left == 0
 
 
+@pytest.mark.fast
 def test_zw_open_key_reports_a_missing_key(driver_emu: Speakeasy) -> None:
     phnd = alloc(driver_emu, b"\xcc" * 4)
     oa = object_attributes(driver_emu, "\\Registry\\Machine\\Software\\NoSuchVendor\\NoSuchKey")

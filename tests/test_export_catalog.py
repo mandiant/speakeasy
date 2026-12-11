@@ -8,6 +8,8 @@ import pytest
 
 from speakeasy.winenv.api import sigdb
 
+pytestmark = pytest.mark.fast
+
 
 def _source(
     tmp_path: Path,

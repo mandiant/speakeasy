@@ -9,6 +9,8 @@ from speakeasy import Speakeasy
 from tests.pe_builder import build_pe
 from tests.test_static_tls import TEMPLATE, build_tls_pe
 
+pytestmark = pytest.mark.fast
+
 
 @pytest.fixture(scope="module")
 def report_with_dumps(base_config, load_test_bin):

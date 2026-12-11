@@ -129,6 +129,7 @@ def test_sp_changing_exit_hook_ends_run_and_successor_owns_its_events(api_emu):
     assert not emu.run_queue
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("run_first", [False, True])
 def test_resume_executes_before_and_after_a_run(run_first):
     se = Speakeasy()

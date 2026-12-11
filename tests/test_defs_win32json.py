@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.fast
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 GENERATOR = REPO_ROOT / "scripts" / "gen_win32_enums.py"
 ENUMS = REPO_ROOT / "speakeasy" / "winenv" / "defs" / "enums.py"

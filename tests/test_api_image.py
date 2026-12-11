@@ -9,6 +9,8 @@ from speakeasy import common
 from speakeasy.windows.api_image import ApiExportSpec, build_api_image
 from speakeasy.winenv import arch
 
+pytestmark = pytest.mark.fast
+
 
 def image_bytes(image):
     data = bytearray(image.image_size)

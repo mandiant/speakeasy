@@ -58,6 +58,7 @@ def test_memset_fills_low_byte(dll_emu: Speakeasy, value: int, byte: bytes) -> N
     assert dll_emu.mem_read(buf, 5) == byte * 4 + b"\xcc"
 
 
+@pytest.mark.fast
 def test_time_writes_a_pointer_sized_time_t_on_x64(dll64_emu: Speakeasy) -> None:
     out = alloc(dll64_emu, b"\xcc" * 9)
     rv, _ = call(dll64_emu, "msvcrt", "time", [out])
@@ -79,6 +80,7 @@ def test_time_follows_the_system_clock(request: pytest.FixtureRequest, emu_name:
     assert call(se, "msvcrt", "time", [0])[0] >= first + 5
 
 
+@pytest.mark.fast
 def test_strdate_and_strtime_follow_the_system_clock(dll_emu: Speakeasy) -> None:
     now = datetime.fromtimestamp(call(dll_emu, "msvcrt", "time", [0])[0], timezone.utc)
     buf = alloc(dll_emu, b"\xcc" * 10)
@@ -2256,6 +2258,7 @@ def test_facet_decref_returns_the_facet_when_the_count_drops_to_zero(
 EUPDATE_HELPER = "024e5e537c02b2a5b9a41be151cc36807498f5e338b8c7ee592305af0398283e.exe.xz"
 
 
+@pytest.mark.slow
 def test_endthreadex_ends_only_the_current_thread(
     config: dict[str, Any], load_test_bin: Callable[[str], bytes]
 ) -> None:

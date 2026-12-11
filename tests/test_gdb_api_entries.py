@@ -380,6 +380,7 @@ def test_gdb_instruction_budget_ignores_breakpoints_and_persists(launch):
     assert outcomes[0] == outcomes[1]
 
 
+@pytest.mark.slow
 def test_gdb_timeout_is_shared_across_resumes_and_excludes_debugger_pause(launch):
     with launch("timeout") as target:
         client = target.client

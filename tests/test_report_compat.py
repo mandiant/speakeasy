@@ -9,6 +9,8 @@ from speakeasy import Speakeasy
 from speakeasy.profiler_events import ApiEvent, UnknownEvent
 from speakeasy.report import ErrorType, Report
 
+pytestmark = pytest.mark.fast
+
 
 @pytest.fixture(scope="module")
 def report_dict(base_config, load_test_bin) -> dict[str, Any]:

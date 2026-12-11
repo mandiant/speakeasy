@@ -123,6 +123,7 @@ def test_virtual_alloc_at_an_address_in_use_fails(dll_emu: Speakeasy) -> None:
     assert dll_emu.emu.get_last_error() == windefs.ERROR_INVALID_ADDRESS
 
 
+@pytest.mark.fast
 def test_virtual_alloc_at_a_free_address_uses_that_address(dll_emu: Speakeasy) -> None:
     rv, _ = call(dll_emu, "kernel32", "VirtualAlloc", [0x30000000, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE])
     assert rv == 0x30000000

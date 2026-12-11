@@ -7,6 +7,8 @@ import pytest
 from speakeasy.profiler_events import ApiArg
 from speakeasy.winenv.api import sigdb, sigfmt
 
+pytestmark = pytest.mark.fast
+
 
 class _Memory:
     """Sparse byte-addressable memory; reads touching unmapped bytes raise."""

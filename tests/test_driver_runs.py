@@ -53,6 +53,7 @@ def test_the_current_stack_location_of_a_dispatch_irp_has_the_request(any_driver
         assert ios.Parameters.DeviceIoControl.IoControlCode == DISPATCH_IOCTL
 
 
+@pytest.mark.fast
 def test_each_run_starts_at_passive_level(any_driver_emu: Speakeasy) -> None:
     emu = any_driver_emu.emu
     address = emu.mem_map(0x1000, tag="driver_runs.code")
@@ -106,6 +107,7 @@ def plan_emu(driver_emu: Speakeasy):
     return emu
 
 
+@pytest.mark.fast
 def test_after_driver_entry_the_exports_then_the_irp_handlers_then_unload_run(plan_emu) -> None:
     drv = fake_driver(exports=["a", "b"], majors=[ddk.IRP_MJ_CLOSE, ddk.IRP_MJ_CREATE], unload=0x6000)
 

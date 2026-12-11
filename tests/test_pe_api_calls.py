@@ -53,6 +53,7 @@ def api_names(entry):
     return [event.api_name for event in entry.events if event.event == "api"]
 
 
+@pytest.mark.slow
 def test_timeout_budget_public_pe_iat_calls_are_independent():
     marker = b"\xb8\x37\x13\0\0"
     data, _ = build_pe(32, text=calls(32, [("kernel32.dll", "GetTickCount")], suffix=marker), imports=TICK)
@@ -656,6 +657,7 @@ def test_driver_api_events_have_the_same_pc_with_and_without_memory_accesses(con
     ]
 
 
+@pytest.mark.slow
 def test_loop_runs_without_a_python_hook_when_the_report_needs_none():
     """
     A loop after an API call must not call Python for each block or instruction when all tracing is off.

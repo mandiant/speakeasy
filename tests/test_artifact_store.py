@@ -1,8 +1,12 @@
 import base64
 import zlib
 
+import pytest
+
 from speakeasy.artifacts import ArtifactStore
 from speakeasy.report import DataArtifact
+
+pytestmark = pytest.mark.fast
 
 
 def decode_artifact(entry: DataArtifact) -> bytes:

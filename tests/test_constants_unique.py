@@ -4,6 +4,8 @@ import ast
 from collections import defaultdict
 from pathlib import Path
 
+import pytest
+
 PACKAGE = Path(__file__).resolve().parent.parent / "speakeasy"
 
 
@@ -29,5 +31,6 @@ def get_duplicate_constants(package: Path) -> dict[str, list[str]]:
     return {name: places for name, places in locations.items() if len(places) > 1}
 
 
+@pytest.mark.slow
 def test_constants_have_one_definition() -> None:
     assert get_duplicate_constants(PACKAGE) == {}

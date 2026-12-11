@@ -9,6 +9,8 @@ from speakeasy import Speakeasy
 from speakeasy.config import SpeakeasyConfig
 from tests.handler_harness import alloc, call, load_emu, start_process
 
+pytestmark = pytest.mark.fast
+
 # 2026-10-31T15:15:00Z
 START_TIME_UNIX = 1793459700
 START_TIME_FILETIME = 116444736000000000 + START_TIME_UNIX * 10000000

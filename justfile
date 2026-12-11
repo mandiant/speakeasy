@@ -26,8 +26,17 @@ gen-signatures:
 gen-report-schema:
     ./.venv/bin/python scripts/gen_report_schema.py
 
+# run a few tests from each area, in seconds
+test-fast:
+    ./.venv/bin/pytest -x -q --no-header -m fast
+
+# run all tests except the slow ones, in parallel
+test-solid:
+    ./.venv/bin/pytest -x -q --no-header -m "not slow" -n auto
+
+# run all tests, in parallel
 test:
-    ./.venv/bin/pytest -x -q --no-header tests/
+    ./.venv/bin/pytest -x -q --no-header -n auto
 
 test-pma:
     ./.venv/bin/pytest -x -q --no-header tests/test_pma_samples.py

@@ -14,6 +14,8 @@ from speakeasy.config import SpeakeasyConfig
 from tests.handler_harness import alloc, call, load_emu
 from tests.test_cli_runtime_flags import run_cli
 
+pytestmark = pytest.mark.fast
+
 
 def get_cli_config(data: dict, argv: list[str]) -> SpeakeasyConfig:
     parser = argparse.ArgumentParser()
