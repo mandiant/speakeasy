@@ -20,6 +20,6 @@ When a handler must keep state that the guest can see, put the state on the `Pro
 
 ## How to run the tests
 
-The tests have three profiles. `just test-fast` runs the tests with the `fast` mark in a few seconds. `just test-solid` runs all tests except the tests with the `slow` mark. `just test` runs all tests. CI runs the profiles in this sequence, and a profile starts only when the previous profile passes.
+The tests have three profiles. `just test-fast` runs the tests with the `fast` mark in a few seconds. `just test-solid` runs all tests except the tests with the `slow` mark. `just test` runs all tests. CI runs the profiles in this sequence, and a profile starts only when the previous profile passes. The complete profile runs only on the highest Python version, so the CI job for the lowest version also runs the tests with the `slow` mark.
 
 Give the `slow` mark to a new test that takes more than about 0.3 s. Give the `fast` mark only to a test that is cheap and that is the first test to fail when a main path of its area breaks.
