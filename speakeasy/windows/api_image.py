@@ -17,7 +17,7 @@ from speakeasy import common
 from speakeasy.windows.export_manifest import get_export_manifest, get_ordinal_names
 from speakeasy.windows.loaders import ExportEntry, ExportMap, LoadedImage, MemoryRegion, PeMetadata, SectionEntry
 from speakeasy.winenv.api.api import get_hook_tables
-from speakeasy.winenv.api.sigdb import SignatureDatabase
+from speakeasy.winenv.api.sigdb import SignatureDatabase, SignatureSource
 
 API_SLOT_SIZE = 32
 API_ENTRY_OFFSET = 16
@@ -275,8 +275,9 @@ class ApiModuleLoader:
         nt_handler = getattr(self._api, "_nt_handler", None)
         handler_class: type | None = None if self._api is None else type(self._api)
         nt_handler_class: type | None = None if nt_handler is None else type(nt_handler)
+        db = self._signature_db
         image = _get_api_image(
-            self._name, self._arch, self._base, self._emu_path, handler_class, nt_handler_class, self._signature_db
+            self._name, self._arch, self._base, self._emu_path, handler_class, nt_handler_class, db, tuple(db.sources)
         )
         return replace(image)
 
@@ -290,8 +291,13 @@ def _get_api_image(
     handler_class: type | None,
     nt_handler_class: type | None,
     signature_db: SignatureDatabase,
+    sources: tuple[SignatureSource, ...],
 ) -> LoadedImage:
-    """Build the image of a synthetic module. The handler classes give the export names, so the result is cached."""
+    """
+    Build the image of a synthetic module. The handler classes give the export names, so the result is cached.
+
+    ``sources`` is only part of the cache key, because ``SignatureDatabase.add_source`` changes the export names.
+    """
     arch_name = "x86" if arch == _arch.ARCH_X86 else "x64"
     handler_ordinals: dict[str, int | None] = {}
     data_names: set[str] = set()
