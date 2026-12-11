@@ -177,7 +177,8 @@ class Win32Emulator(WindowsEmulator):
 
             self.processes.append(p)
 
-    def load_module(self, path=None, data=None, filename=None) -> RuntimeModule:
+    def load_module(self, pe: winemu._PeParser, path=None, data=None, filename=None) -> RuntimeModule:
+        """Load the input image. ``pe`` is the PE that the caller parsed from ``path`` or ``data``."""
         self._init_name(path, data, filename=filename)
 
         if not data:
@@ -188,9 +189,9 @@ class Win32Emulator(WindowsEmulator):
         emu_path = self._make_emu_path(path, data)
         self.fileman.add_existing_file(emu_path, data)
 
-        self._set_input_metadata(path, data)
+        self._set_input_metadata(pe)
 
-        image = PeLoader(path=path, data=data).make_image()
+        image = PeLoader(path=path, data=data).make_image(pe)
         image.name = self.mod_name
         image.emu_path = emu_path
 

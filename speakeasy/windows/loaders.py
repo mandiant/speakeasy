@@ -569,14 +569,27 @@ class PeLoader:
                 symbol = SimpleNamespace(import_by_ordinal=ordinal, ordinal=value & 0xFFFF, name=name)
             yield slot_rva, symbol
 
-    def make_image(self) -> LoadedImage:
+    def make_image(self, pe: _PeParser | None = None) -> LoadedImage:
+        """
+        Make the image of the PE.
+
+        Args:
+            pe: the PE that the caller parsed from the same ``path`` or ``data``. If it is not given, the loader
+                parses the PE.
+
+        Raises:
+            ValueError: if the PE has an unsupported machine type, or headers or sections that do not fit the image.
+            pefile.PEFormatError: if pefile cannot parse the PE.
+        """
+
         class InventoryParser(_PeParser):
             # PeLoader reads the imports from the pefile entries. The _PeParser
             # version decodes names as UTF-8 and fails on other bytes.
             def _get_pe_imports(self):
                 return {}
 
-        pe = InventoryParser(path=self._path, data=self._data)
+        if pe is None:
+            pe = InventoryParser(path=self._path, data=self._data)
         supported = {(0x14C, 0x10B): _arch.ARCH_X86, (0x8664, 0x20B): _arch.ARCH_AMD64}
         if (pe.FILE_HEADER.Machine, pe.OPTIONAL_HEADER.Magic) not in supported:
             raise ValueError("Unsupported or inconsistent PE machine and optional-header magic")
@@ -628,7 +641,7 @@ class PeLoader:
                     raw = b""
                 if len(raw) == size:
                     delay_raw = raw
-        mapped_image: bytes | bytearray = pe.get_mapped_image()[: pe.image_size]
+        mapped_image: bytes | bytearray = pe.mapped_image[: pe.image_size]
         if delay_raw:
             mapped_image = bytearray(mapped_image)
             mapped_image[delay_rva : delay_rva + len(delay_raw)] = delay_raw
