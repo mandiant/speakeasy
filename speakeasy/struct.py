@@ -177,11 +177,14 @@ class EmuStruct(metaclass=CMeta):
                 elif issubclass(obj, Ptr):
                     fields.append((name, ptr_field))
                 elif issubclass(obj, EmuStruct) and obj.__name__ != type(self).__name__:
-                    # ``__getattribute__`` returns the nested EmuStruct from ``__filtermap__``, not its ctypes struct.
+                    # ``__getattr__`` returns the nested EmuStruct from ``__filtermap__``, not its ctypes struct.
                     nested = self._new_nested(obj)
                     filtermap[name] = nested
                     fields.append((name, type(nested.__struct__)))
         self.__init_struct()
+        # ``__getattr__`` reads a field from the ctypes struct only when ``__dict__`` does not have the name.
+        for name, _ in fields:
+            del attrs[name]
 
     def _new_nested(self, cls):
         """
@@ -305,22 +308,23 @@ class EmuStruct(metaclass=CMeta):
             return
         super().__setattr__(name, value)
 
-    def __getattribute__(self, name):
+    def __getattr__(self, name):
         """
         Read the ctypes struct field if ``name`` is a field.
 
         For a nested struct or an array of structs, return the EmuStruct or the list in ``__filtermap__``.
+
+        Raises:
+            AttributeError: if ``name`` is not a field.
         """
-        attrs = object.__getattribute__(self, "__dict__")
+        attrs = self.__dict__
         struct = attrs.get("__struct__")
-        if struct is not None and name in struct._field_names_:
-            val = getattr(struct, name)
-            if isinstance(val, (EmuStruct.FilteredStruct, EmuUnion.FilteredStruct, ct.Array)):
-                filt_obj = attrs["__filtermap__"].get(name)
-                if filt_obj:
-                    return filt_obj
-            return val
-        return object.__getattribute__(self, name)
+        if struct is None or name not in struct._field_names_:
+            raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
+        nested = attrs["__filtermap__"].get(name)
+        if nested:
+            return nested
+        return getattr(struct, name)
 
 
 class EmuUnion(EmuStruct, metaclass=CMeta):
