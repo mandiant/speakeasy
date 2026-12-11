@@ -157,7 +157,7 @@ class SuspendedApiCall:
     """
     The guest called an API. The run loop calls the handler of the API next.
 
-    The stack pointer, the return address and the code of the API are the values when the guest fetched the token.
+    The stack pointer, the return address and the code of the API are the values when the guest fetched the API trap.
     If a debugger changes one of them, the emulator drops the exit, and the guest runs the code of the API again.
     """
 
@@ -2711,7 +2711,7 @@ class WindowsEmulator(BinaryEmulator):
 
     def _intercept_api_trap(self, access, address, size):
         """
-        Record the native exit of a fetch from a return address or an API token, and fault other token accesses.
+        Record the native exit of a fetch from a return address or an API trap, and fault other trap accesses.
 
         Return True if the access is one of these, so that the other hooks for invalid memory do not run.
         """
@@ -3883,7 +3883,7 @@ class WindowsEmulator(BinaryEmulator):
         Get a copy of the symbols as {address: (dll, name)}.
 
         If two symbols have the same address, the API registry entry wins.
-        The result does not include forwarder strings or API tokens.
+        The result does not include forwarder strings or API traps.
         """
         registry = self.api_registry
         symbols = {
@@ -4004,7 +4004,7 @@ class WindowsEmulator(BinaryEmulator):
     def _handle_prot_fetch(self, emu, address, size, value):
         """Handle a fetch from memory without execute permission."""
         # Without a debugger, the guest can run code in its own memory without execute permission.
-        # A fetch from a synthetic module or the token range, or any fetch with a debugger, is a fault.
+        # A fetch from a synthetic module or the trap range, or any fetch with a debugger, is a fault.
         module = self.get_mod_from_addr(address)
         if (
             not self._should_stop_on_faults
