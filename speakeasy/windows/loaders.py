@@ -5,6 +5,7 @@ import ntpath
 import os
 import struct
 from bisect import bisect_right
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from types import SimpleNamespace
@@ -103,13 +104,69 @@ class ImportEntry:
     source: str = "static"
 
 
-@dataclass
+@dataclass(frozen=True)
 class ExportEntry:
     name: str | None
     address: int
     ordinal: int
     kind: str = "function"
     forwarder: str | None = None
+
+
+@dataclass(frozen=True, eq=False, slots=True)
+class ExportMap:
+    """
+    The exports of an image, by RVA, name and ordinal.
+
+    The first export at an RVA gives the kind of the entry at that RVA. A name or an ordinal that two
+    exports use selects the last export. ``stubs`` has the RVAs of the function exports that are not
+    forwarders, in the order of their stubs in a synthetic module. The copies of a cached synthetic
+    image share one map, so the map does not change.
+    """
+
+    entries: tuple[ExportEntry, ...]
+    first: Mapping[int, ExportEntry]
+    first_names: Mapping[int, str]
+    names: Mapping[str, int]
+    ordinals: Mapping[int, int]
+    rvas: tuple[int, ...]
+    stubs: tuple[int, ...]
+    stub_numbers: Mapping[int, int]
+    data: tuple[int, ...]
+
+    @classmethod
+    def from_exports(cls, exports: Iterable[ExportEntry]) -> ExportMap:
+        entries = tuple(exports)
+        first: dict[int, ExportEntry] = {}
+        first_names: dict[int, str] = {}
+        names: dict[str, int] = {}
+        ordinals: dict[int, int] = {}
+        stubs: list[int] = []
+        data: list[int] = []
+        for export in entries:
+            rva = export.address
+            if rva not in first:
+                first[rva] = export
+                if export.kind == "function" and not export.forwarder:
+                    stubs.append(rva)
+                elif export.kind == "data":
+                    data.append(rva)
+            name = export.name
+            if name:
+                first_names.setdefault(rva, name)
+                names[name] = rva
+            ordinals[export.ordinal] = rva
+        return cls(
+            entries,
+            first,
+            first_names,
+            names,
+            ordinals,
+            tuple(sorted(first)),
+            tuple(stubs),
+            {rva: number for number, rva in enumerate(stubs)},
+            tuple(data),
+        )
 
 
 IMAGE_REL_BASED_ABSOLUTE = 0
@@ -133,7 +190,7 @@ class LoadedImage:
     A loader returns the image at its preferred base, ``image_base``. The addresses are RVAs:
     the bases of the regions, the IAT slots, the exports, the entry points, the TLS callbacks
     and the TLS and resource directories. ``relocate_image`` returns a copy at a base, with
-    absolute addresses, but the exports stay RVAs, so that the copies share one export list.
+    absolute addresses, but the exports stay RVAs, so that the copies share one export map.
     ``relocations`` is None if the image can load only at its preferred base.
     """
 
@@ -145,7 +202,7 @@ class LoadedImage:
     image_size: int
     regions: list[MemoryRegion]
     imports: list[ImportEntry]
-    exports: list[ExportEntry]
+    exports: ExportMap
     entry_points: list[int]
     visible_in_peb: bool = True
     stack_size: int = 0x12000
@@ -300,7 +357,8 @@ class RuntimeModule:
         if self._exports is None:
             base = self.base
             self._exports = [
-                ExportEntry(e.name, base + e.address, e.ordinal, e.kind, e.forwarder) for e in self._image.exports
+                ExportEntry(e.name, base + e.address, e.ordinal, e.kind, e.forwarder)
+                for e in self._image.exports.entries
             ]
         return self._exports
 
@@ -870,7 +928,7 @@ class PeLoader:
             image_size=pe.image_size,
             regions=[region],
             imports=imports,
-            exports=exports,
+            exports=ExportMap.from_exports(exports),
             entry_points=entry_points,
             visible_in_peb=True,
             stack_size=max(pe.OPTIONAL_HEADER.SizeOfStackReserve or 0, 0x12000),
@@ -907,7 +965,7 @@ class ShellcodeLoader:
             image_size=len(self._data),
             regions=[region],
             imports=[],
-            exports=[],
+            exports=ExportMap.from_exports(()),
             entry_points=[],
             visible_in_peb=False,
             relocations=[],
