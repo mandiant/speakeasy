@@ -15,7 +15,7 @@ from typing import Any
 import speakeasy.winenv.arch as _arch
 from speakeasy import common
 from speakeasy.windows.export_manifest import get_export_manifest, get_ordinal_names
-from speakeasy.windows.loaders import ExportEntry, LoadedImage, MemoryRegion, PeMetadata, SectionEntry
+from speakeasy.windows.loaders import ExportEntry, ExportMap, LoadedImage, MemoryRegion, PeMetadata, SectionEntry
 from speakeasy.winenv.api.api import get_hook_tables
 from speakeasy.winenv.api.sigdb import SignatureDatabase
 
@@ -241,7 +241,9 @@ def build_api_image(
         image_size=image_size,
         regions=regions,
         imports=[],
-        exports=[ExportEntry(s.name, rvas[o], o, kind=s.kind, forwarder=s.forwarder) for s, o in assigned],
+        exports=ExportMap.from_exports(
+            ExportEntry(s.name, rvas[o], o, kind=s.kind, forwarder=s.forwarder) for s, o in assigned
+        ),
         entry_points=[],
         sections=sections,
         pe_metadata=PeMetadata(2, 0, machine, magic),

@@ -47,7 +47,7 @@ def test_api_module_loader_make_image():
         signature_db=SignatureDatabase([]),
     )
     image = loader.make_image()
-    export_names = {exp.name for exp in image.exports if exp.name}
+    export_names = {exp.name for exp in image.exports.entries if exp.name}
 
     assert "CreateFileW" in export_names
     assert "CreateFileWA" not in export_names
@@ -94,7 +94,7 @@ def test_api_loader_combines_catalog_and_handler_surfaces(tmp_path, architecture
     image = ApiModuleLoader(
         name="examplelib", api=api, arch=architecture, base=0x60000000, emu_path="examplelib.dll", signature_db=database
     ).make_image()
-    exports = {e.name: e for e in image.exports}
+    exports = {e.name: e for e in image.exports.entries}
     assert set(exports) == {eligible, "Unsupported", "ExpExample", "HandlerOnly", "Counter"}
     assert exports["HandlerOnly"].ordinal == 30
     assert exports["Counter"].kind == "data"
@@ -102,7 +102,7 @@ def test_api_loader_combines_catalog_and_handler_surfaces(tmp_path, architecture
     foreign = ApiModuleLoader(
         name="aliaslib", arch=architecture, base=0x60000000, emu_path="aliaslib.dll", signature_db=database
     ).make_image()
-    assert foreign.exports == []
+    assert foreign.exports.entries == ()
 
 
 def test_native_exports_preserve_pe_surface():
@@ -120,12 +120,12 @@ def test_native_exports_preserve_pe_surface():
     )
     image = PeLoader(data=raw, emu_path="C:\\Windows\\System32\\kernel32.dll").make_image()
     independent = pefile.PE(data=raw)
-    assert {(e.name, e.ordinal, e.address, e.forwarder) for e in image.exports} == {
+    assert {(e.name, e.ordinal, e.address, e.forwarder) for e in image.exports.entries} == {
         (s.name.decode() if s.name else None, s.ordinal, s.address, s.forwarder.decode() if s.forwarder else None)
         for s in independent.DIRECTORY_ENTRY_EXPORT.symbols
     }
     assert image.regions[0].data == independent.get_memory_mapped_image()
-    kinds = {e.name: e.kind for e in image.exports}
+    kinds = {e.name: e.kind for e in image.exports.entries}
     assert kinds["Data"] == "data"
     assert kinds["Original"] == "function"
 
@@ -210,7 +210,7 @@ def test_image_whose_preferred_base_is_in_use_loads_at_the_next_free_range(confi
         assert se.mem_read(module.base + start, end - start) != image.regions[0].data[start:end]
         export = module.get_export_by_name("emu_test_one")
         assert export is not None
-        assert export.address == module.base + expected.exports[0].address
+        assert export.address == module.base + expected.exports.entries[0].address
     finally:
         se.shutdown()
 
@@ -336,7 +336,7 @@ def test_lenient_malformed_forwarder_preserves_valid_exports(caplog):
     bad = next(e for e in pe.DIRECTORY_ENTRY_EXPORT.symbols if e.name == b"Bad")
     raw[bad.address : bad.address + 8] = b"invalid\0"
     image = PeLoader(data=bytes(raw)).make_image()
-    assert [e.name for e in image.exports] == ["Valid"]
+    assert [e.name for e in image.exports.entries] == ["Valid"]
     assert _warned(caplog)
 
 
