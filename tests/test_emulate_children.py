@@ -48,6 +48,7 @@ def test_child_exe_runs_at_the_base_of_the_parent_exe(config, load_test_bin):
     assert [ep.pid for ep in entries] == pids
 
 
+@pytest.mark.fast
 def test_report_lists_the_parent_and_the_child_with_their_runs(config, load_test_bin):
     config["process"]["command_line"] = "parent.exe -x"
     with Speakeasy(config=config) as se:

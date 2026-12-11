@@ -15,6 +15,8 @@ import pytest
 import speakeasy.winenv.defs
 from speakeasy.struct import EmuStruct, EmuUnion
 
+pytestmark = pytest.mark.fast
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WIN32JSON = REPO_ROOT / "deps" / "win32json"
 GEN_WIN32_SIGNATURES = REPO_ROOT / "scripts" / "gen_win32_signatures.py"

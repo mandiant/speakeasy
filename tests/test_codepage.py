@@ -1,4 +1,8 @@
+import pytest
+
 from speakeasy.winenv.codepage import decode_ansi, encode_ansi
+
+pytestmark = pytest.mark.fast
 
 
 def test_each_byte_decodes_to_one_character_and_encodes_back() -> None:

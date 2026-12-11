@@ -41,6 +41,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest",
+    "pytest-xdist",
     "ruff==0.17.3",
     "mypy",
 ]
@@ -109,6 +110,14 @@ convention = "google"
 # RET504: handlers assign the return value to rv before they return it
 "speakeasy/winenv/api/**/*.py" = ["D200", "D205", "D402", "D403", "D415", "RET504"]
 "{examples,scripts,tests}/**/*.py" = ["T20"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers"]
+markers = [
+    "fast: a small set of tests that covers each area in a few seconds",
+    "slow: a test that takes more than about 0.3 s",
+]
 
 [tool.mypy]
 python_version = "3.10"

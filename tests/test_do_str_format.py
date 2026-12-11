@@ -4,6 +4,8 @@ import pytest
 
 from speakeasy.winenv.api.api import MAX_FORMAT_FIELD, ApiHandler
 
+pytestmark = pytest.mark.fast
+
 
 class FakeFormatApi:
     def __init__(self, ptr_size=8):

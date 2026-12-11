@@ -63,6 +63,7 @@ def test_al_khaser_page_guard(config, load_test_bin, arch, check):
     assert exceptions(run) == [STATUS_GUARD_PAGE_VIOLATION]
 
 
+@pytest.mark.fast
 def test_al_khaser_int_2d(config, load_test_bin):
     """
     Interrupt_0x2d (x86): a vectored handler clears the "debugger" flag.

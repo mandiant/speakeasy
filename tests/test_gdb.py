@@ -263,6 +263,7 @@ def gdb_x64_emulator(config, load_test_bin):
         yield target.port
 
 
+@pytest.mark.fast
 def test_gdb_ida_process_metadata(gdb_emulator):
     client = GdbRspClient(gdb_emulator)
     try:
@@ -426,6 +427,7 @@ def _get_error_types(runs: list[RunReport]) -> list[str | None]:
     return [run.error.type if run.error else None for run in runs]
 
 
+@pytest.mark.fast
 def test_gdb_breakpoint_stop_keeps_session_alive(gdb_emulator):
     client = GdbRspClient(gdb_emulator)
     try:
@@ -571,6 +573,7 @@ def test_gdb_stops_at_unhandled_x64_cpu_exception(gdb_memory_fault_emulator):
         client.close()
 
 
+@pytest.mark.slow
 def test_gdb_reports_clean_exit(gdb_exit_emulator):
     port, target = gdb_exit_emulator
     client = GdbRspClient(port)
@@ -1005,6 +1008,7 @@ def test_gdb_step_over_store_into_own_code_page_counts_it_as_a_run_does(config):
 
 
 # mov ecx, 0x20000; loop: mov [scratch], ecx; dec ecx; jnz loop; ret
+@pytest.mark.slow
 @pytest.mark.parametrize("gdb_shellcode_emulator", ["b900000200890d222222224975f7c3"], indirect=True)
 def test_gdb_many_breakpoints_keep_execution_fast(gdb_shellcode_emulator):
     port, _, address, _ = gdb_shellcode_emulator

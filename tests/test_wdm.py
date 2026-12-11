@@ -4,6 +4,8 @@ import pytest
 
 from speakeasy import Speakeasy
 
+pytestmark = pytest.mark.fast
+
 DEV_NAME = "\\Device\\wdm_test"
 SYM_LINK = "\\DosDevices\\wdm_test"
 

@@ -39,6 +39,7 @@ def run_teb_reads(emulator, arch, offsets):
     return struct.unpack(f"<{len(offsets)}Q", emulator.mem_read(out, 8 * len(offsets)))
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("arch", ["x86", "amd64"])
 def test_teb_and_peb_are_at_the_fixed_addresses(emulator, arch):
     offsets = (0x18, 0x30) if arch == "x86" else (0x30, 0x60)
@@ -99,6 +100,7 @@ def test_cpuid_hypervisor_leaf_is_empty(emulator, arch):
     assert run_cpuid(emulator, arch, 0x40000000) == (0, 0, 0, 0)
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("name", ["dll_test_x86.dll.xz", "argv_test_x86.exe.xz"])
 def test_input_image_is_the_first_module(emulator, load_test_bin, name):
     module = emulator.load_module(data=load_test_bin(name))
@@ -135,6 +137,7 @@ def test_large_native_container_fits_below_the_teb(config, tmp_path):
         se.shutdown()
 
 
+@pytest.mark.fast
 def test_process_list_has_each_configured_process_one_time(emulator, config):
     emulator.load_shellcode(None, "x86", data=b"\xc3")
     emu = emulator.emu

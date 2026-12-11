@@ -9,6 +9,8 @@ from typing import Any
 
 import pytest
 
+pytestmark = pytest.mark.fast
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 GENERATOR = REPO_ROOT / "scripts" / "gen_win32_signatures.py"
 OVERRIDES = REPO_ROOT / "scripts" / "win32_overrides.json"

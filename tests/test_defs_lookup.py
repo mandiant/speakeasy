@@ -6,6 +6,8 @@ import pytest
 
 from speakeasy.winenv.defs.lookup import decode, decode_flags
 
+pytestmark = pytest.mark.fast
+
 
 class Mode(IntEnum):
     MODE_OFF = 0

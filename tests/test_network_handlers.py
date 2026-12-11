@@ -33,6 +33,7 @@ def adapter_emu(config: dict[str, Any], load_test_bin: Callable[[str], bytes]) -
     yield from load_emu(config, load_test_bin("dll_test_x86.dll.xz"))
 
 
+@pytest.mark.fast
 def test_get_adapters_info_fills_the_adapter(adapter_emu: Speakeasy) -> None:
     buf = alloc(adapter_emu, b"\xcc" * 0x400)
     size = alloc(adapter_emu, struct.pack("<I", 0x400))

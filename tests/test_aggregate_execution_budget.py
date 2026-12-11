@@ -25,6 +25,7 @@ def test_limits_total_time_rejects_invalid_values(config):
             SpeakeasyConfig.model_validate({**config, "limits": {"total_time": invalid}})
 
 
+@pytest.mark.slow
 def test_spinning_call_stops_without_per_run_timeout(config):
     config["limits"].update(per_run_time=0, total_time=0.05)
     # A child process turns a missed native stop into a failure instead of a hung suite.
@@ -51,6 +52,7 @@ se.shutdown()
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+@pytest.mark.slow
 def test_self_respawning_threads_stop_at_cap(config, caplog):
     total_time, delay = 0.25, 0.05
     config["limits"].update(per_run_time=5, total_time=total_time)
@@ -158,6 +160,7 @@ def run_parent_with_child(se, load_test_bin):
     return module
 
 
+@pytest.mark.slow
 def test_children_do_not_load_after_the_cap(config, load_test_bin):
     config["limits"].update(per_run_time=5, total_time=0.25)
     with Speakeasy(config=config) as se:
@@ -178,6 +181,7 @@ def test_children_do_not_load_after_the_cap(config, load_test_bin):
         ]
 
 
+@pytest.mark.slow
 def test_load_of_a_child_counts_against_the_cap(config, load_test_bin):
     config["limits"].update(per_run_time=5, total_time=0.25)
     with Speakeasy(config=config) as se:

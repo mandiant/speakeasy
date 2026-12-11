@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
+import pytest
+
 from speakeasy import Speakeasy
 from speakeasy.winenv.defs.enums import REG_VALUE_TYPE
 
@@ -29,6 +31,7 @@ def write_unpacked_bin(tmp_path: Path, load_test_bin, archive_name: str) -> Path
     return path
 
 
+@pytest.mark.slow
 def test_dbgview_example_runs(load_test_bin, tmp_path):
     sample_path = write_unpacked_bin(tmp_path, load_test_bin, "wdm_test_x86.sys.xz")
     proc = subprocess.run(
@@ -95,6 +98,7 @@ def test_emu_exe_example_modifies_ntreadfile_buffer(config, load_test_bin, caplo
     assert printfs[-1].args[2].display.strip() == "File contained: 0x4141414141414141"
 
 
+@pytest.mark.slow
 def test_upx_unpack_example_runs_and_dumps_file(tmp_path):
     output_path = tmp_path / "unpacked.exe"
     proc = subprocess.run(

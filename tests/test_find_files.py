@@ -5,6 +5,8 @@ import pytest
 from speakeasy.config import FilesystemConfig, ModulesConfig, ProcessEnvironmentConfig, SpeakeasyConfig
 from speakeasy.windows.fileman import FileManager
 
+pytestmark = pytest.mark.fast
+
 
 def make_file_manager(file_entries):
     cfg = SpeakeasyConfig(

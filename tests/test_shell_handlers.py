@@ -100,6 +100,7 @@ def test_command_line_to_argv_uses_windows_rules(dll_emu: Speakeasy, cmdline: st
     assert [read_wstr(dll_emu, p) for p in ptrs] == expected
 
 
+@pytest.mark.fast
 def test_command_line_to_argv_resolves_through_its_api_set(dll_emu: Speakeasy) -> None:
     cl = alloc(dll_emu, wstr("a.exe b", 2))
     nargs = alloc(dll_emu, b"\xcc" * 4)

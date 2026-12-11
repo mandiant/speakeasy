@@ -1,8 +1,12 @@
 import json
 from pathlib import Path
 
+import pytest
+
 import speakeasy
 from speakeasy.report import Report
+
+pytestmark = pytest.mark.fast
 
 SCHEMA_PATH = Path(speakeasy.__file__).parent / "resources" / "report.schema.json"
 

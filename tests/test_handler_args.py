@@ -1,5 +1,9 @@
+import pytest
+
 from speakeasy.profiler_events import ApiArg
 from speakeasy.winenv.api import api, sigdb, sigfmt
+
+pytestmark = pytest.mark.fast
 
 
 def _sig(*codes: str) -> sigdb.FuncSig:

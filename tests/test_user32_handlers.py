@@ -87,6 +87,7 @@ def get_message(se: Speakeasy, hwnd: int = 0, low: int = 0, high: int = 0) -> tu
     return rv, read_msg(se, buf)
 
 
+@pytest.mark.fast
 def test_get_message_returns_a_posted_message(dll_emu: Speakeasy) -> None:
     start_process(dll_emu)
     hwnd = create_window(dll_emu)

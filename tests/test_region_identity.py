@@ -10,6 +10,8 @@ from speakeasy.profiler import Run
 from speakeasy.report import ErrorType, RegionInfo, Report, RunType
 from tests.pe_builder import build_pe
 
+pytestmark = pytest.mark.fast
+
 DATA_RVA = 0x2000
 TEXT_RVA = 0x1000
 

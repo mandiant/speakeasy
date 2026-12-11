@@ -1,4 +1,8 @@
+import pytest
+
 import speakeasy.winenv.defs.nt.ntoskrnl as nt
+
+pytestmark = pytest.mark.fast
 
 
 def _get_offset(cstruct, field_name):

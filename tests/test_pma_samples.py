@@ -28,7 +28,13 @@ else:
     CASES = tuple(case for case in PMA_CASES if case.name in CURATED_CASE_NAMES)
 
 
-@pytest.mark.parametrize("case", CASES, ids=[case.name for case in CASES])
+SLOW_CASES = {"pma-01-02-exe", "pma-05-01-dll"}
+
+
+@pytest.mark.parametrize(
+    "case",
+    [pytest.param(case, id=case.name, marks=pytest.mark.slow if case.name in SLOW_CASES else ()) for case in CASES],
+)
 def test_pma_case_declarative(base_config, case, tmp_path):
     sample_path = get_sample_path(case)
     if not sample_path.exists():

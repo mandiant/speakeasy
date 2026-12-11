@@ -116,6 +116,7 @@ def test_runtime_load_runs_tls_callback_and_dllmain_once(config, tmp_path, arch)
         se.shutdown()
 
 
+@pytest.mark.slow
 def test_runtime_load_of_a_dll_that_the_program_wrote(config, load_test_bin):
     """
     0ef34c5d is an NSIS installer.

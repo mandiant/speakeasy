@@ -2,11 +2,14 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from xml.etree import ElementTree
 
+import pytest
 from unicorn import UC_ARCH_X86, UC_MODE_64, Uc
 from unicorn.x86_const import UC_X86_REG_DS
 
 from speakeasy.gdb import _PACKET_SIZE, GdbServer, ResumeAction, StopReason, _rsp_escape, _rsp_packet
 from speakeasy.winenv import arch
+
+pytestmark = pytest.mark.fast
 
 
 @dataclass

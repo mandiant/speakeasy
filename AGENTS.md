@@ -17,3 +17,9 @@ If no condition is true:
 - Write the approximation in the docstring of the handler, so that a reader knows that it is a decision and not an error.
 
 When a handler must keep state that the guest can see, put the state on the `Process` or `Thread` object. One handler instance serves all processes and threads.
+
+## How to run the tests
+
+The tests have three profiles. `just test-fast` runs the tests with the `fast` mark in a few seconds. `just test-solid` runs all tests except the tests with the `slow` mark. `just test` runs all tests. CI runs the profiles in this sequence, and a profile starts only when the previous profile passes.
+
+Give the `slow` mark to a new test that takes more than about 0.3 s. Give the `fast` mark only to a test that is cheap and that is the first test to fail when a main path of its area breaks.

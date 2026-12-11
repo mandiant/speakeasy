@@ -49,7 +49,7 @@ def run_cli_process(*args):
     )
 
 
-@pytest.mark.parametrize("mode", [[], ["--no-mp"]])
+@pytest.mark.parametrize("mode", [pytest.param([], marks=pytest.mark.slow), ["--no-mp"]])
 def test_cli_reports_a_load_error_and_exits_nonzero(tmp_path, capfd, mode):
     image, _ = build_pe(data=b"\0" * 0x48, extra_dirs={14: (0x2000, 0x48)})
     target = tmp_path / "dotnet.exe"
@@ -86,6 +86,7 @@ def test_cli_rejects_bad_arguments(tmp_path, capfd, args, message):
     assert "Traceback" not in result.stderr
 
 
+@pytest.mark.slow
 def test_cli_logs_its_progress_when_run_as_a_module(tmp_path):
     target = tmp_path / "sc.bin"
     target.write_bytes(b"\xc3")
@@ -136,6 +137,7 @@ def test_cli_prints_its_version(capfd):
     assert result.stdout.strip() == f"speakeasy {__version__}"
 
 
+@pytest.mark.slow
 def test_cli_writes_one_line_per_log_record_when_stderr_is_a_pipe(tmp_path):
     # The long directory name makes the auto-mount record longer than 80 columns.
     target_dir = tmp_path / ("x" * 100)
@@ -180,6 +182,7 @@ def spinning_threads(base, iat):
     return code + b"\xeb\xfe"
 
 
+@pytest.mark.slow
 def test_cli_waits_for_every_run_within_the_total_time(tmp_path, capfd):
     image, _ = build_pe(text=spinning_threads, imports={"kernel32.dll": ["CreateThread"]})
     target = tmp_path / "spin.exe"
@@ -195,6 +198,7 @@ def test_cli_waits_for_every_run_within_the_total_time(tmp_path, capfd):
     ]
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("code", [0, 3])
 def test_a_child_that_exits_without_a_result_is_an_error(code):
     q: mp.Queue = mp.Queue()
@@ -207,6 +211,7 @@ def test_a_child_that_exits_without_a_result_is_an_error(code):
     assert error == f"emulation process exited with code {code} and sent no report"
 
 
+@pytest.mark.slow
 def test_the_result_of_a_child_is_returned():
     q: mp.Queue = mp.Queue()
     q.put(("{}", None))
@@ -255,7 +260,7 @@ def drop_file(base, iat):
 LONG_NAME = "x" * 300
 
 
-@pytest.mark.parametrize("mode", [[], ["--no-mp"]])
+@pytest.mark.parametrize("mode", [pytest.param([], marks=pytest.mark.slow), ["--no-mp"]])
 def test_cli_writes_the_report_and_exits_nonzero_when_the_dropped_files_archive_write_fails(tmp_path, capfd, mode):
     data = b"C:\\out.txt".ljust(0x10, b"\0") + b"data".ljust(0x14, b"\0")
     image, _ = build_pe(text=drop_file, data=data, imports={"kernel32.dll": ["CreateFileA", "WriteFile"]})

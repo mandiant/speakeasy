@@ -8,6 +8,8 @@ import pytest
 from speakeasy import Speakeasy
 from speakeasy.report import ErrorInfo
 
+pytestmark = pytest.mark.fast
+
 # -- x86 shellcode fragments ------------------------------------------------
 # mov eax, 0xdeadbeef; mov eax, [eax]   -> invalid read from 0xdeadbeef
 _SC_INVALID_READ = b"\xb8\xef\xbe\xad\xde\x8b\x00"

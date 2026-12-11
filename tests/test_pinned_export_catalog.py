@@ -75,6 +75,7 @@ def query_both(se, module, name):
     return win32, status, native
 
 
+@pytest.mark.slow
 def test_export_of_another_build_fails_lookup_until_a_guest_import_binds_it(physical_kernel32, config):
     architecture, real = physical_kernel32
     name = "NlsWriteEtwEvent"

@@ -21,6 +21,8 @@ from speakeasy.profiler_events import (
 from speakeasy.report import RunType
 from speakeasy.windows.fileman import File
 
+pytestmark = pytest.mark.fast
+
 
 @dataclass(frozen=True)
 class TargetProcess:
