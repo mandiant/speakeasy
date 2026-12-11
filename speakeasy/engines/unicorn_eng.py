@@ -123,6 +123,8 @@ class EmuEngine:
         self._removed_callbacks: list[ct._CFunctionType] = []
         # The Unicorn regions change only through the map methods of this class, which clear this copy.
         self._regions: tuple[tuple[int, int, int], ...] | None = None
+        # Unicorn translates code and fills its TLB only in emu_start. Before the first start, nothing is to drop.
+        self._started: bool = False
         self.timer: StartTimer = StartTimer(self.stop)
 
         self.regs: dict[int, int] = {
@@ -229,6 +231,7 @@ class EmuEngine:
 
         self.emu = uc.Uc(_arch, _mode)
         self._regions = None
+        self._started = False
         self.mode = _mode
         # A probe creates a Unicorn instance, and that can make a running start with a timeout
         # stop as timed out. Probe now, while nothing runs.
@@ -286,7 +289,7 @@ class EmuEngine:
         """Write data into the address space of the engine."""
         assert self.emu is not None
         result = self.emu.mem_write(addr, data)
-        if data:
+        if data and self._started:
             # Drop the translated code of the range, so that the guest runs the new bytes.
             self.emu.ctl_remove_cache(addr, addr + len(data))
         return result
@@ -302,10 +305,11 @@ class EmuEngine:
         perm = self.perms.get(perms, uc.UC_PROT_ALL)
         self._regions = None
         result = self.emu.mem_protect(addr, size, perm)
-        # Unicorn keeps translations and TLB entries made under the old protections,
-        # which would let code run or memory be read that the new ones deny.
-        self.invalidate_translations(addr, addr + size)
-        self.emu.ctl(uc.UC_CTL_TLB_FLUSH, uc.UC_CTL_IO_WRITE)
+        if self._started:
+            # Unicorn keeps translations and TLB entries made under the old protections,
+            # which would let code run or memory be read that the new ones deny.
+            self.invalidate_translations(addr, addr + size)
+            self.emu.ctl(uc.UC_CTL_TLB_FLUSH, uc.UC_CTL_IO_WRITE)
         return result
 
     def clear_exception_state(self):
@@ -337,7 +341,7 @@ class EmuEngine:
         """Drop the translated code of [begin, end), so that the next run of it uses the current hooks."""
         assert self.emu is not None
         # Unicorn rejects an empty range with UC_ERR_ARG, and an empty range has no translated code.
-        if begin < end:
+        if begin < end and self._started:
             self.emu.ctl_remove_cache(begin, end)
 
     def flush_translations(self):
@@ -383,6 +387,7 @@ class EmuEngine:
             count = 0
         if timeout:
             self.timer.arm(timeout)
+        self._started = True
         try:
             return self.emu.emu_start(addr, UNREACHABLE_ADDRESS, count=count)
         finally:
