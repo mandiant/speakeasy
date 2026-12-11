@@ -575,7 +575,7 @@ def test_gdb_stops_at_unhandled_x64_cpu_exception(gdb_memory_fault_emulator):
 
 @pytest.mark.slow
 def test_gdb_reports_clean_exit(gdb_exit_emulator):
-    port, target = gdb_exit_emulator
+    port, proc = gdb_exit_emulator
     client = GdbRspClient(port)
     try:
         client.query_halt_reason()
@@ -583,7 +583,7 @@ def test_gdb_reports_clean_exit(gdb_exit_emulator):
         assert stop.startswith("T05")
         assert client.read_memory(client.read_x86_registers().esp, 4)
         assert client.continue_() == "W00"
-        target.wait()
+        assert proc.wait(timeout=10) == 0
     finally:
         client.close()
 
