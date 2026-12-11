@@ -101,8 +101,7 @@ class EmuStruct(metaclass=CMeta):
             return hash(repr(self))
 
     def __init__(self, ptr_size=0, pack=0):
-        # ``__setattr__`` raises AttributeError until ``__struct__`` exists, so write ``__dict__`` directly.
-        attrs = object.__getattribute__(self, "__dict__")
+        attrs = self.__dict__
         attrs["__pack__"] = pack
         attrs["__struct__"] = None
         attrs["__fields__"] = []
@@ -152,7 +151,7 @@ class EmuStruct(metaclass=CMeta):
         Raises:
             EmuStructException: if the constructor of a nested struct does not accept ``ptr_size``.
         """
-        attrs = object.__getattribute__(self, "__dict__")
+        attrs = self.__dict__
         if attrs["__struct__"]:
             return
 
@@ -193,7 +192,7 @@ class EmuStruct(metaclass=CMeta):
         Raises:
             EmuStructException: if the constructor of ``cls`` does not accept ``ptr_size``.
         """
-        attrs = object.__getattribute__(self, "__dict__")
+        attrs = self.__dict__
         try:
             return cls(attrs["__ptrsize__"], attrs["__pack__"])
         except TypeError:
@@ -298,7 +297,7 @@ class EmuStruct(metaclass=CMeta):
 
         A bytes value overwrites the start of an array field.
         """
-        struct = object.__getattribute__(self, "__dict__").get("__struct__")
+        struct = self.__dict__.get("__struct__")
         if struct is not None and name in struct._field_names_:
             if isinstance(value, bytes):
                 barray = getattr(struct, name)
