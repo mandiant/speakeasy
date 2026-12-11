@@ -1,6 +1,7 @@
 # Copyright (C) 2020 FireEye, Inc. All Rights Reserved.
 
 import ctypes as ct
+import functools
 from collections import OrderedDict
 from collections.abc import MutableMapping
 from ctypes import *  # noqa
@@ -10,7 +11,12 @@ CTYPE_BASES = (ct._SimpleCData, ct.Structure, ct.Union, ct.Array)
 
 
 class EmuStructException(Exception):
-    """``create_struct`` raises this exception when it cannot construct a nested struct."""
+    """``create_struct`` raises this exception when it cannot construct a struct."""
+
+
+@functools.cache
+def get_class_attribute_names(cls: type) -> frozenset[str]:
+    return frozenset(dir(cls))
 
 
 class Enum:
@@ -149,7 +155,8 @@ class EmuStruct(metaclass=CMeta):
         ``__struct_factory`` creates the class.
 
         Raises:
-            EmuStructException: if the constructor of a nested struct does not accept ``ptr_size``.
+            EmuStructException: if the constructor of a nested struct does not accept ``ptr_size``, or if a field
+                has the name of a class attribute.
         """
         attrs = self.__dict__
         if attrs["__struct__"]:
@@ -181,8 +188,12 @@ class EmuStruct(metaclass=CMeta):
                     filtermap[name] = nested
                     fields.append((name, type(nested.__struct__)))
         self.__init_struct()
-        # ``__getattr__`` reads a field from the ctypes struct only when ``__dict__`` does not have the name.
+        # ``__getattr__`` reads a field from the ctypes struct only when ``__dict__`` and the class do not have the
+        # name. So a field with the name of a class attribute would silently read the class attribute.
+        class_names = get_class_attribute_names(type(self))
         for name, _ in fields:
+            if name in class_names:
+                raise EmuStructException(f"field {name!r} of {type(self).__name__} has the name of a class attribute")
             del attrs[name]
 
     def _new_nested(self, cls):
