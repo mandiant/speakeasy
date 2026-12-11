@@ -31,7 +31,7 @@ from speakeasy.binemu import BinaryEmulator
 from speakeasy.config import parse_start_time
 from speakeasy.errors import FileSystemEmuError, OutOfMemoryError, WindowsEmuError
 from speakeasy.gdb import GdbServer, ResumeAction, StopReason
-from speakeasy.memmgr import MemMap, get_protection_regions
+from speakeasy.memmgr import MemMap, RegionProtection, get_protection_regions
 from speakeasy.profiler import GuestCallbackFrame, MemAccess, Run
 from speakeasy.profiler_events import ApiArg, ApiArgType, EventType, NetTrafficProtocol, NetTrafficType, TracePosition
 from speakeasy.report import AccessType, ApiLoop, Arch, ErrorInfo, ErrorType, FileType, RegionInfo, RunType
@@ -65,6 +65,7 @@ from speakeasy.windows.handles import (
 from speakeasy.windows.ioman import IoManager
 from speakeasy.windows.loaders import (
     ExportEntry,
+    LoadedImage,
     LoadState,
     PeLoader,
     RuntimeModule,
@@ -275,17 +276,17 @@ def _module_type_from_path(path: str, default: str = "dll") -> str:
     return default
 
 
-def get_page_protection_runs(page_perms: dict[int, int], page_size: int) -> list[tuple[int, int, int]]:
-    """Merge the permissions of single pages into (base, size, perms) ranges of adjacent pages with equal perms."""
-    runs: list[tuple[int, int, int]] = []
-    for page_base in sorted(page_perms):
-        perms = page_perms[page_base]
+def get_page_protection_runs(page_perms: dict[int, int], page_size: int) -> list[RegionProtection]:
+    """Merge the permissions of single pages, by offset, into ranges of adjacent pages with equal perms."""
+    runs: list[RegionProtection] = []
+    for offset in sorted(page_perms):
+        perms = page_perms[offset]
         if runs:
-            run_base, run_size, run_perms = runs[-1]
-            if run_perms == perms and run_base + run_size == page_base:
-                runs[-1] = (run_base, run_size + page_size, perms)
+            last = runs[-1]
+            if last.perms == perms and last.offset + last.size == offset:
+                runs[-1] = RegionProtection(last.offset, last.size + page_size, perms)
                 continue
-        runs.append((page_base, page_size, perms))
+        runs.append(RegionProtection(offset, page_size, perms))
     return runs
 
 
@@ -2203,7 +2204,7 @@ class WindowsEmulator(BinaryEmulator):
             tag=f"emu.module.{image.name}",
             process=self.get_current_process() if self.is_kernel_mode else None,
             dep=dep,
-            protections=[(offset, size, perms | common.PERM_MEM_WRITE) for offset, size, perms in protections],
+            protections=[RegionProtection(p.offset, p.size, p.perms | common.PERM_MEM_WRITE) for p in protections],
         )
         if not requested_base:
             image = relocate_image(image, base)
@@ -2237,9 +2238,9 @@ class WindowsEmulator(BinaryEmulator):
             self.module_loader.import_bindings[imp.iat_address] = address
 
         map_size = (image.image_size + self.page_size - 1) & ~(self.page_size - 1)
-        for start, end, perms in get_protection_regions(map_size, common.PERM_MEM_RWX, protections):
-            if not perms & common.PERM_MEM_WRITE:
-                self.mem_protect(base + start, end - start, perms, dep=dep)
+        for region in get_protection_regions(map_size, common.PERM_MEM_RWX, protections):
+            if not region.perms & common.PERM_MEM_WRITE:
+                self.mem_protect(base + region.offset, region.size, region.perms, dep=dep)
 
         for entry in tuple(self.api_registry.data_entries):
             self._initialize_api_data(entry)
@@ -2257,15 +2258,19 @@ class WindowsEmulator(BinaryEmulator):
         self._add_module_to_current_peb(mod)
         return mod
 
-    def _get_section_protections(self, image) -> list[tuple[int, int, int]]:
-        """Get the (offset, size, perms) parts of an image map. The headers are read-only."""
+    def _get_section_protections(self, image: LoadedImage) -> list[RegionProtection]:
+        """
+        Get the protections of the parts of an image map. The headers are read-only.
+
+        The headers and the first section can share a page. A later part overrides an earlier part on that page.
+        """
         if not image.sections or image.module_type == "shellcode":
             return []
         page_mask = self.page_size - 1
         protections = []
         first_rva = min(section.virtual_address for section in image.sections)
         if first_rva:
-            protections.append((0, (first_rva + page_mask) & ~page_mask, common.PERM_MEM_READ))
+            protections.append(RegionProtection(0, (first_rva + page_mask) & ~page_mask, common.PERM_MEM_READ))
         page_perms: dict[int, int] = {}
         for section in image.sections:
             start = section.virtual_address & ~page_mask

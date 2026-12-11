@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from speakeasy import common
@@ -14,11 +15,18 @@ if TYPE_CHECKING:
     from speakeasy.engines.unicorn_eng import EmuEngine
 
 
-def get_protection_regions(
-    size: int, perms: int, protections: Sequence[tuple[int, int, int]]
-) -> list[tuple[int, int, int]]:
+@dataclass(frozen=True)
+class RegionProtection:
+    """The protection of ``size`` bytes at ``offset`` in a map."""
+
+    offset: int
+    size: int
+    perms: int
+
+
+def get_protection_regions(size: int, perms: int, protections: Sequence[RegionProtection]) -> list[RegionProtection]:
     """
-    Get the (start, end, perms) of each region of a map of ``size`` bytes, as offsets.
+    Get the protection of each region of a map of ``size`` bytes.
 
     Each boundary of a part of ``protections`` starts a region. The last part that contains a region gives
     its permissions.
@@ -27,19 +35,19 @@ def get_protection_regions(
         ValueError: if a part is outside the map.
     """
     points = {0, size}
-    for offset, length, _ in protections:
-        if offset < 0 or offset + length > size:
-            raise ValueError(f"protection 0x{offset:x}+0x{length:x} is outside the map of 0x{size:x} bytes")
-        if length:
-            points.update((offset, offset + length))
+    for part in protections:
+        if part.offset < 0 or part.offset + part.size > size:
+            raise ValueError(f"protection 0x{part.offset:x}+0x{part.size:x} is outside the map of 0x{size:x} bytes")
+        if part.size:
+            points.update((part.offset, part.offset + part.size))
     bounds = sorted(points)
     regions = []
     for start, end in zip(bounds, bounds[1:]):
         region_perms = perms
-        for offset, length, part_perms in protections:
-            if offset <= start and end <= offset + length:
-                region_perms = part_perms
-        regions.append((start, end, region_perms))
+        for part in protections:
+            if part.offset <= start and end <= part.offset + part.size:
+                region_perms = part.perms
+        regions.append(RegionProtection(start, end - start, region_perms))
     return regions
 
 
@@ -175,7 +183,7 @@ class MemoryManager:
         shared: bool = False,
         process: Any = None,
         dep: bool = True,
-        protections: Sequence[tuple[int, int, int]] = (),
+        protections: Sequence[RegionProtection] = (),
     ) -> int:
         """
         Map memory and return its address.
@@ -184,9 +192,10 @@ class MemoryManager:
         block, which the emulator maps RWX. Otherwise the emulator maps a page-aligned range at or after
         ``base``. ``perms`` is the protection that the guest asked for. See ``get_native_perms`` for ``dep``.
 
-        ``protections`` is a list of (offset, size, perms) that give a different protection to parts of a
-        page-aligned map. The engine regions are the same as from a ``mem_protect`` call for each part in
-        order, but one map for each region costs less than a split of the region.
+        ``protections`` gives a different protection to parts of a page-aligned map. The engine regions are the
+        same as from a ``mem_protect`` call for each part in order. This parameter is an optimization for Unicorn:
+        a ``mem_protect`` call on a part of a mapped region splits the region, and a split costs much more than
+        a map. So the emulator maps each region with its final protection, and does not split it later.
 
         Raises:
             OutOfMemoryError: if no free range fits below the address limit.
@@ -224,8 +233,8 @@ class MemoryManager:
         if size > self.block_size:
             block_size = size
         mm = MemMap(base, size, tag, perms, flags, base, block_size, shared, process)
-        for start, end, region_perms in get_protection_regions(size, perms, protections):
-            self.emu_eng.mem_map(base + start, end - start, perms=self.get_native_perms(region_perms, dep=dep))
+        for region in get_protection_regions(size, perms, protections):
+            self.emu_eng.mem_map(base + region.offset, region.size, perms=self.get_native_perms(region.perms, dep=dep))
         self.maps.append(mm)
         self._hook_mem_map_dispatch(mm)
         return base
