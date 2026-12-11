@@ -104,6 +104,8 @@ jobs:
         include:
           - python-version: "3.10"
             resolution: lowest-direct
+            # The complete job runs only on the highest versions, so this leg runs the slow tests itself.
+            slow: true
           - python-version: "3.15"
             resolution: highest
     name: test (${{ matrix.python-version }}, ${{ matrix.resolution }})
@@ -124,6 +126,9 @@ jobs:
         run: uv pip list --system
       - name: Run the tests that are not slow
         run: pytest -m "not slow" -n auto
+      - name: Run the slow tests
+        if: matrix.slow
+        run: pytest -m slow -n auto
 
   test-complete:
     needs: test
