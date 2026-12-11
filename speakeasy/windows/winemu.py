@@ -2106,10 +2106,9 @@ class WindowsEmulator(BinaryEmulator):
     def get_peb_modules(self):
         return [mod for mod in self.modules if mod.visible_in_peb]
 
-    def _set_input_metadata(self, path, data):
+    def _set_input_metadata(self, pe: winemu._PeParser) -> None:
         if not self.profiler:
             return
-        pe = winemu._PeParser(path=path, data=data, fast_load=True)
         file_type = None
         if pe.is_driver():
             file_type = FileType.DRIVER
