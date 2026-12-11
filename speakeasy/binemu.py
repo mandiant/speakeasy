@@ -156,7 +156,7 @@ class BinaryEmulator(MemoryManager, ABC):
 
     @abstractmethod
     def _unmap_reserved_range(self) -> None:
-        """Unmap the reserved range, which holds the API tokens and the return hooks."""
+        """Unmap the reserved range, which holds the API traps and the return hooks."""
         ...
 
     @abstractmethod

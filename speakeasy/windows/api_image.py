@@ -2,7 +2,7 @@
 The PE images of the synthetic API modules.
 
 The raw offset of each section is equal to its RVA, so the regions are also a valid PE file.
-The API registry writes the entry code of each function export when it gives the export an API token.
+The API registry writes the entry code of each function export when it gives the export a trap.
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ def encode_jump(arch: int, address: int, target: int) -> bytes:
 
 
 def encode_api_stub(arch: int, entry_address: int, trap_address: int) -> bytes:
-    """Encode the entry code that jumps to the API token. The code does not change the stack or the flags."""
+    """Encode the entry code that jumps to the trap address. The code does not change the stack or the flags."""
     if arch == _arch.ARCH_X86:
         # Inline hooks look for the Windows hot-patch prologue. pop ebp undoes it before the jump.
         return b"\x8b\xff\x55\x8b\xec\x5d" + encode_jump(arch, entry_address + 6, trap_address)

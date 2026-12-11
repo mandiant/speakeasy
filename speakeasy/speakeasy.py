@@ -949,7 +949,7 @@ class Speakeasy:
         Get a snapshot of the symbols, as ``(dll, name)`` tuples by address.
 
         The symbols are the exports of the emulated DLLs and the other labels that the emulator
-        adds, such as ``KiSystemCall64``. API tokens and forwarder strings are not symbols. Get
+        adds, such as ``KiSystemCall64``. API traps and forwarder strings are not symbols. Get
         a new snapshot after the emulator loads a module or resolves a function.
         """
         return self.emu.get_symbols()
