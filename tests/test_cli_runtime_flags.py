@@ -34,8 +34,8 @@ def run_cli(capfd: pytest.CaptureFixture[str], *args: str) -> CliResult:
     try:
         main(list(args))
         returncode = 0
-    except SystemExit as exit:
-        returncode = exit.code if isinstance(exit.code, int) else 1
+    except SystemExit as exc:
+        returncode = exc.code if isinstance(exc.code, int) else 1
     finally:
         speakeasy_logger.handlers[:] = handlers
         speakeasy_logger.setLevel(level)

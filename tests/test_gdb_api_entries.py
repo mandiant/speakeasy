@@ -39,7 +39,7 @@ class ApiTarget:
         return int.from_bytes(bytes.fromhex(self.client.read_memory(self.metadata["counter"], 4)), "little")
 
     def result(self):
-        (run, *_) = self.target.wait()
+        run = self.target.wait()[0]
         emu = self.target.se.emu
         return {
             "calls": self.calls,
