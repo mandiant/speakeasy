@@ -72,9 +72,9 @@ UNWIND_REGISTRATION = 0x0C
 # The registration that ExecuteHandler2 of ntdll links at fs:[0] while it calls a handler.
 #
 #   struct {
-#       PVOID Next;               // 0x00
-#       PVOID ExceptionHandler;   // 0x04, the protector
-#       PVOID EstablisherFrame;   // 0x08, the registration of the handler
+#       PVOID Next;              // 0x00
+#       PVOID ExceptionHandler;  // 0x04, the protector
+#       PVOID EstablisherFrame;  // 0x08, the registration of the handler
 #   };
 EXCEPTION_PROTECTOR = "RtlpExceptionProtector"
 UNWIND_PROTECTOR = "RtlpUnwindProtector"
@@ -139,19 +139,19 @@ def call_handler(
     """
     Build a call of an exception handler in a frame like the one that ExecuteHandler2 leaves.
 
-    The frame starts with a registration that has the protector as its handler, linked at fs:[0].
-    EBP points to the saved EBP after it, then come a return address and the arguments. Some
-    handlers, such as the Borland C++ handlers, read the arguments through EBP. Some packers find
-    their own registration through the Next field of the registration at fs:[0].
+    The frame has a registration with the protector as its handler, the saved EBP, a return address,
+    then the arguments. The registration is at fs:[0], and EBP points to the saved EBP. Some handlers,
+    such as the Borland C++ handlers, read the arguments through EBP. Some packers read the Next field
+    of the registration at fs:[0] to find their own registration.
     """
     args = (record, registration, context, dispatcher_context)
-    protector_address = emu.add_callback("ntdll", protector)
+    protector_handler = emu.add_callback("ntdll", protector)
     ebp = emu.reg_read(_arch.X86_REG_EBP)
-    nested = guest_callbacks.alloca(
-        emu, struct.pack("<9I", exception_list(emu), protector_address, registration, ebp, 0, *args)
+    node = guest_callbacks.alloca(
+        emu, struct.pack("<9I", exception_list(emu), protector_handler, registration, ebp, 0, *args)
     )
-    set_exception_list(emu, nested)
-    return GuestCall(handler, args, registers=((_arch.X86_REG_EBP, nested + 12),))
+    set_exception_list(emu, node)
+    return GuestCall(handler, args, registers=((_arch.X86_REG_EBP, node + 12),))
 
 
 def unlink_protector(emu) -> None:

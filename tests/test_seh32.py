@@ -57,12 +57,12 @@ def test_handler_that_unwinds_and_jumps_to_its_frame(config):
         assert run.return_value == 5
 
 
-def test_handler_finds_its_registration_after_the_dispatcher_registration(config):
+def test_handler_finds_its_registration_through_fs0(config):
     """
-    The dispatcher calls a handler with one more registration at fs:[0], whose Next is the handler's registration.
+    The dispatcher links one more registration at fs:[0] while a handler runs, with the handler's registration as Next.
 
-    Packers such as Petite read [[fs:0]] in the handler to find their own registration. After the handler
-    returns, the dispatcher unlinks its registration again.
+    Packers such as Petite read [[fs:0]] in the handler to find their own registration. When the handler
+    returns, the dispatcher unlinks the registration.
     """
     with Speakeasy(config=config) as se:
         code = se.load_shellcode(data=b"\xcc" * 0x1000, arch="x86")
@@ -98,9 +98,9 @@ def test_handler_finds_its_registration_after_the_dispatcher_registration(config
         assert se.mem_read(unlinked, 1) == b"\x01"
 
 
-def test_unwind_handler_finds_its_registration_after_the_unwind_registration(config):
+def test_unwind_handler_finds_its_registration_through_fs0(config):
     """
-    RtlUnwind calls a handler with one more registration at fs:[0], whose Next is the registration of the handler.
+    RtlUnwind links one more registration at fs:[0] while a handler runs, with the handler's registration as Next.
 
     The outer handler takes the exception and unwinds the inner registration.
     """
