@@ -61,16 +61,33 @@ class Ntdll(ExceptionApis, api.ApiHandler):
     @apihook("RtlpExceptionProtector", argc=4, conv=e_arch.CALL_CONV_CDECL)
     def RtlpExceptionProtector(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
         """
-        The handler of the registration that ExecuteHandler2 links while an x86 exception handler runs.
+        EXCEPTION_DISPOSITION RtlpExceptionProtector(
+            PEXCEPTION_RECORD ExceptionRecord,
+            PEXCEPTION_REGISTRATION_RECORD EstablisherFrame,
+            PCONTEXT ContextRecord,
+            PVOID DispatcherContext
+        );
 
-        For an exception in the handler, ntdll returns ExceptionNestedException, and the dispatcher sets
-        EXCEPTION_NESTED_CALL in the record. The emulator does not mark nested exceptions.
+        The handler of the registration that ExecuteHandler2 links while an x86 exception handler runs.
+        For an exception in that handler, Windows returns ExceptionNestedException, and the dispatcher
+        sets EXCEPTION_NESTED_CALL in the record. The emulator does not set this flag.
         """
         return windefs.ExceptionContinueSearch
 
     @apihook("RtlpUnwindProtector", argc=4, conv=e_arch.CALL_CONV_CDECL)
     def RtlpUnwindProtector(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
-        """The handler of the registration that ExecuteHandler2 links while an x86 unwind handler runs."""
+        """
+        EXCEPTION_DISPOSITION RtlpUnwindProtector(
+            PEXCEPTION_RECORD ExceptionRecord,
+            PEXCEPTION_REGISTRATION_RECORD EstablisherFrame,
+            PCONTEXT ContextRecord,
+            PVOID DispatcherContext
+        );
+
+        The handler of the registration that ExecuteHandler2 links while an x86 unwind handler runs.
+        For an unwind in that handler, Windows returns ExceptionCollidedUnwind. The emulator does not
+        detect collided unwinds.
+        """
         return windefs.ExceptionContinueSearch
 
     @apihook("RtlGetLastWin32Error", argc=0)
