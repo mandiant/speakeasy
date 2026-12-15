@@ -58,6 +58,21 @@ class Ntdll(ExceptionApis, api.ApiHandler):
 
         self.random_values: list[int] = list(RTL_RANDOM_VALUES)
 
+    @apihook("RtlpExceptionProtector", argc=4, conv=e_arch.CALL_CONV_CDECL)
+    def RtlpExceptionProtector(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        The handler of the registration that ExecuteHandler2 links while an x86 exception handler runs.
+
+        For an exception in the handler, ntdll returns ExceptionNestedException, and the dispatcher sets
+        EXCEPTION_NESTED_CALL in the record. The emulator does not mark nested exceptions.
+        """
+        return windefs.ExceptionContinueSearch
+
+    @apihook("RtlpUnwindProtector", argc=4, conv=e_arch.CALL_CONV_CDECL)
+    def RtlpUnwindProtector(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """The handler of the registration that ExecuteHandler2 links while an x86 unwind handler runs."""
+        return windefs.ExceptionContinueSearch
+
     @apihook("RtlGetLastWin32Error", argc=0)
     def RtlGetLastWin32Error(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
         """
