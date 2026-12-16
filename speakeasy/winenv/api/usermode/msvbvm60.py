@@ -21,7 +21,7 @@ class Msvbvm60(api.ApiHandler):
         );
 
         The entry point of a VB6 program calls ThunRTMain, which runs the program and then ends the process.
-        The emulator does not run the VB6 runtime, so it ends the process at once.
+        Speakeasy does not model the VB6 runtime, so the handler ends the process at once.
         """
         self.exit_process()
         return 0
