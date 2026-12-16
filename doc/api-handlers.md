@@ -27,6 +27,8 @@ When a module has no handler for a name, Speakeasy tries related names. `get_han
 
 An API set uses the handlers of the module that implements it. `DLL_HOSTS` in `speakeasy/windows/common.py` lists the modules for each name prefix. For example, `api-ms-win-core-com-*` uses ole32. When a set has functions in more than one module, an import uses the first module that has a handler for the name.
 
+An API set without a prefix in `DLL_HOSTS` uses the host module that the Windows API set schema gives, for example kernel32 for `ext-ms-win-kernel32-file-l1-1-0`. `speakeasy/resources/win32/apisets.json` holds this map. As on Windows, the lookup ignores the last version number of the name. `LoadLibrary` of such a set returns the host module. Speakeasy loads a name that is in neither `DLL_HOSTS` nor the schema as an unknown DLL.
+
 `DLL_HOSTS` also lists some DLLs that use the handlers of a related DLL. For example, wsock32 uses ws2_32.
 
 ## Example: HeapAlloc in kernel32
@@ -63,7 +65,7 @@ A call to an import without an `@apihook` does not always stop the run. Speakeas
 
 Each argument in the event of such a call has the parameter name, the type, the raw value and the rendering (see [reporting](reporting.md)).
 
-win32metadata declares a function under the DLL of its import library, which is not always the DLL of the call. For example, it declares `Beep` under KERNEL32, but kernelbase also exports `Beep`. When the DLL of the call does not declare the name, the emulator also looks under each module that `DLL_HOSTS` lists for that DLL, and under the API sets of these modules. So a call to `kernelbase!Beep` uses the KERNEL32 declaration.
+win32metadata declares a function under the DLL of its import library, which is not always the DLL of the call. For example, it declares `Beep` under KERNEL32, but kernelbase also exports `Beep`. When the DLL of the call does not declare the name, the emulator also looks under each module that `DLL_HOSTS` or the API set schema gives for that DLL, and under the API sets of these modules. So a call to `kernelbase!Beep` uses the KERNEL32 declaration.
 
 When the slot count of the signature is equal to the `argc` of a handler, the emulator also uses the signature to name and show the arguments of the handler call. `ctx.args` gives the handler one entry per parameter, by name (`ctx.args["hKey"]`) or by parameter index. A handler that sets `display` replaces the rendering of that parameter.
 

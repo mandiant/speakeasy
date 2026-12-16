@@ -10,6 +10,7 @@ import pefile
 
 import speakeasy.winenv.arch as _arch
 from speakeasy.struct import Enum
+from speakeasy.windows.api_set_schema import get_api_set_host
 from speakeasy.winenv.defs.nt import ddk
 
 # Access bits and flags of the GDT descriptors that the emulator builds for protected mode.
@@ -157,12 +158,17 @@ def get_dll_hosts(name: str) -> tuple[str, ...]:
     """
     Get the modules that have handlers for the functions of a DLL or API set.
 
-    A DLL that is not in ``DLL_HOSTS`` has its own handlers.
+    A name with a prefix in ``DLL_HOSTS`` uses the modules of that prefix. Another API set uses the
+    modules of the host that the API set schema gives. A DLL that is not in ``DLL_HOSTS`` has its
+    own handlers.
     """
     lower = name.lower()
     for prefixes, hosts in DLL_HOSTS:
         if lower.startswith(prefixes):
             return hosts
+    host = get_api_set_host(name)
+    if host is not None:
+        return get_dll_hosts(host)
     return (name,)
 
 

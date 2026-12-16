@@ -182,6 +182,7 @@ def test_delay_load_failure_hook_returns_null(any_emu: Speakeasy) -> None:
     [
         ("api-ms-win-core-synch-l1-2-0", 1),
         ("api-ms-win-core-synch-l1-2-0.dll", 1),
+        ("ext-ms-win-kernel32-file-l1-1-0", 1),
         ("ext-ms-win-no-such-set-l1-1-0", 0),
         ("kernel32", 0),
     ],
