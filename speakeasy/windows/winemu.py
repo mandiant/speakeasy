@@ -4158,6 +4158,16 @@ class WindowsEmulator(BinaryEmulator):
         process.add_module_to_peb(module)
 
     def load_library(self, mod_name):
+        """
+        Load a module for LoadLibrary or LdrLoadDll, and return its base, or 0 if the load fails.
+
+        The load fails for a file name with a character that Windows does not allow in file names, also with
+        ``modules.stubs`` on, because Windows cannot load such a file. The WinRAR SFX modules write the API set
+        names of their C runtime as ``<pi-ms-win-core-*``, so that the C runtime gets these functions from
+        kernel32.
+        """
+        if any(char in '<>:"|?*' or ord(char) < 0x20 for char in ntpath.basename(mod_name)):
+            return 0
         original_modules = list(self.modules)
         original_peb_modules = self.module_loader.snapshot_peb_modules()
         name = winemu.normalize_dll_name(module_name(mod_name))
