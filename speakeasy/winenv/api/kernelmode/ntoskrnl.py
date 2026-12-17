@@ -781,7 +781,7 @@ class Ntoskrnl(api.ApiHandler):
         buf_ptr = 0
 
         if SystemInformationClass == ddk.SYSTEM_INFORMATION_CLASS.SystemModuleInformation:
-            mods = emu.get_peb_modules()
+            mods = emu.get_kernel_modules()
             mod_count = len(mods)
             size = mod_count * self.sizeof(self.win.SYSTEM_MODULE(emu.get_ptr_size()))
             size += self.ptr_size
