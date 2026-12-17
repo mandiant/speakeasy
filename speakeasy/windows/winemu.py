@@ -463,6 +463,7 @@ class WindowsEmulator(BinaryEmulator):
         self.gdb_host: str | None = gdb_host
         self.arch: int = 0
         self.modules: list[Any] = []
+        self.sys_modules: list[RuntimeModule] = []
         self.module_change_listeners: list[Callable[[], None]] = []
         self.is_machine_ready: bool = False
         self.curr_run: Run | None = None
@@ -2106,6 +2107,12 @@ class WindowsEmulator(BinaryEmulator):
 
     def get_peb_modules(self):
         return [mod for mod in self.modules if mod.visible_in_peb]
+
+    def get_kernel_modules(self) -> list[RuntimeModule]:
+        """Get the system modules in config order. In kernel mode, add the other loaded modules in load order."""
+        if not self.is_kernel_mode:
+            return list(self.sys_modules)
+        return self.sys_modules + [mod for mod in self.get_peb_modules() if mod not in self.sys_modules]
 
     def _set_input_metadata(self, pe: winemu._PeParser) -> None:
         if not self.profiler:
@@ -4251,7 +4258,8 @@ class WindowsEmulator(BinaryEmulator):
         return mod_file.get_contents()
 
     def init_sys_modules(self, modules_config):
-        return self._init_module_group(modules_config)
+        self.sys_modules = self._init_module_group(modules_config)
+        return self.sys_modules
 
     def init_user_modules(self, modules_config):
         return self._init_module_group(modules_config, default_base=0x6F000000)

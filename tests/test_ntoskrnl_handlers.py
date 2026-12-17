@@ -1,3 +1,4 @@
+import ntpath
 import struct
 from typing import Any
 
@@ -441,6 +442,49 @@ def test_zw_query_system_information_rejects_an_unhandled_class(driver_emu: Spea
     rv, _ = call(driver_emu, "ntoskrnl", "ZwQuerySystemInformation", argv)
     assert rv == ddk.STATUS_INVALID_INFO_CLASS
     assert driver_emu.mem_read(retlen, 4) == b"\xcc" * 4
+
+
+def query_module_names(se: Speakeasy, dll: str, name: str) -> list[str]:
+    retlen = alloc(se, b"\0" * 4)
+    argv = [ddk.SYSTEM_INFORMATION_CLASS.SystemModuleInformation, 0, 0, retlen]
+    rv, _ = call(se, dll, name, argv)
+    assert rv == ddk.STATUS_INFO_LENGTH_MISMATCH
+    size = int.from_bytes(se.mem_read(retlen, 4), "little")
+    buf = alloc(se, b"\0" * size)
+    rv, _ = call(se, dll, name, [ddk.SYSTEM_INFORMATION_CLASS.SystemModuleInformation, buf, size, retlen])
+    assert rv == ddk.STATUS_SUCCESS
+
+    ptr_size = se.get_ptr_size()
+    count = int.from_bytes(se.mem_read(buf, ptr_size), "little")
+    sm = ntdefs.SYSTEM_MODULE(ptr_size)
+    names = []
+    for i in range(count):
+        sm = se.mem_cast(sm, buf + ptr_size + i * sm.sizeof())
+        names.append(bytes(sm.ImageName)[sm.ModuleNameOffset :].rstrip(b"\0").decode())
+    return names
+
+
+@pytest.mark.parametrize("fixture", ["dll_emu", "dll64_emu"])
+def test_query_system_module_information_lists_the_system_modules_in_user_mode(
+    request: pytest.FixtureRequest, fixture: str, config: dict[str, Any]
+) -> None:
+    se: Speakeasy = request.getfixturevalue(fixture)
+    names = query_module_names(se, "ntdll", "NtQuerySystemInformation")
+    assert names == [ntpath.basename(mod["path"]) for mod in config["modules"]["system"]]
+    assert names[0] == "ntoskrnl.exe"
+
+
+@pytest.mark.parametrize("fixture", ["driver_emu", "driver64_emu"])
+def test_zw_query_system_module_information_lists_the_loaded_modules_after_the_system_modules(
+    request: pytest.FixtureRequest, fixture: str, config: dict[str, Any]
+) -> None:
+    se: Speakeasy = request.getfixturevalue(fixture)
+    se.emu.get_proc("fltmgr", "FltRegisterFilter")
+    names = query_module_names(se, "ntoskrnl", "ZwQuerySystemInformation")
+    system = [ntpath.basename(mod["path"]) for mod in config["modules"]["system"]]
+    driver = se.emu.modules[0].get_base_name()
+    fltmgr = se.emu.get_mod_by_name("fltmgr").get_base_name()
+    assert names == [*system, driver, fltmgr]
 
 
 def query_basic_information(se: Speakeasy, length: int) -> tuple[int, int, bytes]:

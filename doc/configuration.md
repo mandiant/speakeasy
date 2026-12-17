@@ -147,7 +147,10 @@ Speakeasy checks the values of the config before the emulation starts. A value t
       }
     ],
 
-    // Kernel mode modules.
+    // Kernel mode modules. NtQuerySystemInformation with
+    // SystemModuleInformation lists them in this order, so put ntoskrnl
+    // first, as on Windows. In kernel mode, the input driver and the other
+    // modules that the emulator loads follow them.
     "system": [
       {
         "name": "ntoskrnl",
