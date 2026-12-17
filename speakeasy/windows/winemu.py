@@ -4161,10 +4161,9 @@ class WindowsEmulator(BinaryEmulator):
         """
         Load a module for LoadLibrary or LdrLoadDll, and return its base, or 0 if the load fails.
 
-        The load fails for a file name with a character that Windows does not allow in file names, also with
-        ``modules.stubs`` on, because Windows cannot load such a file. The WinRAR SFX modules write the API set
-        names of their C runtime as ``<pi-ms-win-core-*``, so that the C runtime gets these functions from
-        kernel32.
+        The load fails for a name with a character that Windows does not allow in a file name, also with
+        ``modules.stubs`` on. For example, the C runtime of the WinRAR SFX modules calls LoadLibraryExW for
+        ``<pi-ms-win-core-synch-l1-2-0``, and gets the functions from kernel32 when this load fails.
         """
         if any(char in '<>:"|?*' or ord(char) < 0x20 for char in ntpath.basename(mod_name)):
             return 0

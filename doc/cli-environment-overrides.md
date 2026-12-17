@@ -64,7 +64,7 @@ jq '.runs[].events[]? | select(.event == "net_dns") | {query, response}' report.
 
 ## Module load policy and module directories
 
-By default, the emulator makes a synthetic module for a DLL that Speakeasy does not know, so `LoadLibrary` succeeds. With `--no-modules-stubs`, `LoadLibrary` fails for such a DLL, as on Windows. `LoadLibrary` always fails for a file name with a character that Windows does not allow in file names, for example `<`.
+By default, the emulator makes a synthetic module for a DLL that Speakeasy does not know, so `LoadLibrary` succeeds. With `--no-modules-stubs`, `LoadLibrary` fails for such a DLL, as on Windows. `LoadLibrary` always fails for a name with a character that Windows does not allow in a file name, for example `<`.
 
 By default, `GetProcAddress` gives an address for a function that Speakeasy does not know, and a call to it returns 1. With `--no-apis-stubs`, `GetProcAddress` fails for such a function, and a call to it ends the run with an `unsupported_api` error. Use this flag to find the APIs that the emulator does not support.
 
