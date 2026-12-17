@@ -462,7 +462,7 @@ class WindowsEmulator(BinaryEmulator):
         self.gdb_port: int | None = gdb_port
         self.gdb_host: str | None = gdb_host
         self.arch: int = 0
-        self.modules: list[Any] = []
+        self.modules: list[RuntimeModule] = []
         self.sys_modules: list[RuntimeModule] = []
         self.module_change_listeners: list[Callable[[], None]] = []
         self.is_machine_ready: bool = False
