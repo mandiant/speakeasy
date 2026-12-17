@@ -106,6 +106,14 @@ def test_unknown_module_entries_are_stable_and_leave_pe_unchanged(placeholder_em
     assert not perms & uc.UC_PROT_WRITE
 
 
+def test_load_library_of_a_name_that_is_not_a_valid_file_name_fails(placeholder_emu):
+    se = placeholder_emu
+    start_process(se)
+    name = alloc(se, "<pi-ms-win-core-synch-l1-2-0\0".encode("utf-16le"))
+    handle, _ = call(se, "kernel32", "LoadLibraryExW", [name, 0, 0x800])
+    assert handle == 0
+
+
 def test_forwarders_resolve_to_destination_and_keep_eat_strings(dll_emu):
     start_process(dll_emu)
     emu = dll_emu.emu

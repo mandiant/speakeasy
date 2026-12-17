@@ -479,7 +479,7 @@ Each feature option is a boolean, and each one is on by default. Some options ad
 | `runs.exports` | `--no-runs-exports` | Guest behavior | Runs the exports of a DLL, and the IRP dispatch functions and the unload routine of a driver. It runs at most 32 exported functions, one export for each address. It skips DllMain, data exports and forwarders. |
 | `runs.children` | `--no-runs-children` | Guest behavior | Runs the child processes after the input. |
 | `apis.stubs` | `--no-apis-stubs` | Guest behavior | An unknown API returns 1. Off: the run ends with `unsupported_api`. |
-| `modules.stubs` | `--no-modules-stubs` | Guest behavior | An unknown module loads as an empty API module. Off: the load fails. |
+| `modules.stubs` | `--no-modules-stubs` | Guest behavior | An unknown module loads as an empty API module, except a file name with a character that Windows does not allow in file names. Off: the load fails. |
 | `exceptions.dispatch` | `--no-exceptions-dispatch` | Guest behavior | CPU exceptions go to the VEH and SEH handlers of the guest. Off: a fault ends the run. |
 
 `memory.freed_regions` costs little time. If you turn off all of `memory` to make a run faster, keep `memory.freed_regions` on, because it changes the result of the run.
