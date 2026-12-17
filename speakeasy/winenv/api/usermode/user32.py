@@ -575,29 +575,41 @@ class User32(api.ApiHandler):
         hnd = self.sessman.create_window(
             wn, cn, dwStyle, hWndParent, thread.id if thread else 0, proc.pid if proc else 0
         )
-        wc = self.sessman.get_window_class(cn) if cn else None
-        if not wc or not wc.wclass.lpfnWndProc:
-            return hnd
         cs = u32defs.CREATESTRUCT(emu.get_ptr_size())
         cs.lpCreateParams, cs.hInstance, cs.hMenu, cs.hwndParent = lpParam, hInstance, hMenu, hWndParent
         cs.cy, cs.cx, cs.y, cs.x = nHeight, nWidth, Y, X
         cs.style, cs.lpszName, cs.lpszClass, cs.dwExStyle = dwStyle, lpWindowName, lpClassName, dwExStyle
-        return self.send_create_messages(emu, hnd, wc.wclass.lpfnWndProc, cs)
+        return self.send_create_messages(emu, hnd, cs)
 
-    def send_create_messages(self, emu, hnd, wndproc, cs):
+    def send_create_messages(self, emu, hnd, cs):
         """
-        Send WM_NCCREATE and WM_CREATE as CreateWindowEx does; either can refuse the window.
+        Call the WH_CBT hook, then send WM_NCCREATE and WM_CREATE as CreateWindowEx does; each can refuse the window.
 
         WM_CREATE goes to the current procedure of the window, because the procedure can subclass the window with
         SetWindowLong(GWL_WNDPROC) while it handles WM_NCCREATE, as the Delphi VCL InitWndProc does.
         """
         lparam = guest_callbacks.alloca(emu, cs.get_bytes())
+        if (yield from self.call_cbt_hook(emu, hnd, lparam)):
+            return 0
+        wndproc = self.get_window_procedure(hnd)
+        if not wndproc:
+            return hnd
         if not (yield GuestCall(wndproc, (hnd, u32defs.WM_NCCREATE, 0, lparam))):
             return 0
         wndproc = self.get_window_procedure(hnd) or wndproc
         if (yield GuestCall(wndproc, (hnd, u32defs.WM_CREATE, 0, lparam))) == (1 << emu.get_ptr_size() * 8) - 1:
             return 0
         return hnd
+
+    def call_cbt_hook(self, emu, hwnd, lpcs):
+        """Call only the newest WH_CBT hook, whichever thread set it. Return True if it refuses the window."""
+        hooks = [lpfn for idhook, lpfn, _ in self.window_hooks.values() if idhook == WINDOWS_HOOK_ID.WH_CBT]
+        if not hooks:
+            return False
+        cbt = u32defs.CBT_CREATEWND(emu.get_ptr_size())
+        cbt.lpcs = lpcs
+        lparam = guest_callbacks.alloca(emu, cbt.get_bytes())
+        return bool((yield GuestCall(hooks[-1], (u32defs.HCBT_CREATEWND, hwnd, lparam))))
 
     def get_window_procedure(self, hwnd: int) -> int:
         """
@@ -1668,13 +1680,23 @@ class User32(api.ApiHandler):
         self.read_res_identifier(emu, ctx, "lpTemplateName", self.get_char_width(ctx), lpTemplateName)
         if not lpDialogFunc:
             return IDCANCEL
-        return self.run_dialog(self.new_window_handle(), lpDialogFunc, dwInitParam)
+        return self.run_dialog(emu, self.new_window_handle(), lpDialogFunc, dwInitParam, hInstance, hWndParent)
 
-    def run_dialog(self, hdlg, func, param):
+    def run_dialog(self, emu, hdlg, func, param, instance, parent):
         # No user input arrives, so the dialog ends when the procedure calls EndDialog
         # during WM_INITDIALOG, or else as if the user closed it
-        yield GuestCall(func, (hdlg, u32defs.WM_INITDIALOG, 0, param))
+        if not (yield from self.init_dialog(emu, hdlg, func, param, instance, parent)):
+            return -1
         return self.dialog_results.pop(hdlg, IDCANCEL)
+
+    def init_dialog(self, emu, hdlg, func, param, instance, parent):
+        """Return False if the WH_CBT hook refuses the dialog. Its CREATESTRUCT does not have the template values."""
+        cs = u32defs.CREATESTRUCT(emu.get_ptr_size())
+        cs.hInstance, cs.hwndParent, cs.lpszClass = instance, parent, u32defs.WC_DIALOG
+        if (yield from self.call_cbt_hook(emu, hdlg, guest_callbacks.alloca(emu, cs.get_bytes()))):
+            return False
+        yield GuestCall(func, (hdlg, u32defs.WM_INITDIALOG, 0, param))
+        return True
 
     @apihook("EndDialog", argc=2)
     def EndDialog(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -1708,8 +1730,8 @@ class User32(api.ApiHandler):
         ) = argv
 
         hdlg = self.new_window_handle()
-        cb_args = (hdlg, u32defs.WM_INITDIALOG, 0, dwInitParam)
-        self.setup_callback(lpDialogFunc, cb_args)
+        if not (yield from self.init_dialog(emu, hdlg, lpDialogFunc, dwInitParam, hInstance, hWndParent)):
+            return 0
         return hdlg
 
     @apihook("GetMenuInfo", argc=2)

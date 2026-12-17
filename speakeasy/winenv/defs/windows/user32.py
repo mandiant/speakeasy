@@ -20,6 +20,10 @@ WM_NCCREATE = 0x81
 
 WM_INITDIALOG = 0x0110
 
+HCBT_CREATEWND = 3
+
+WC_DIALOG = 0x8002
+
 GW_HWNDFIRST = 0
 GW_HWNDLAST = 1
 GW_HWNDNEXT = 2
@@ -115,6 +119,11 @@ class KBDLLHOOKSTRUCT(EmuStruct):
     flags: Annotated[int, ct.c_uint32]
     time: Annotated[int, ct.c_uint32]
     dwExtraInfo: Annotated[int, Ptr]
+
+
+class CBT_CREATEWND(EmuStruct):
+    lpcs: Annotated[int, Ptr]
+    hwndInsertAfter: Annotated[int, Ptr]
 
 
 class USEROBJECTFLAGS(EmuStruct):
