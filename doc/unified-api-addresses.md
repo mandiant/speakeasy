@@ -17,13 +17,13 @@ flowchart LR
     Scheduler --> Handler[Handler / user hook / supported ABI]
 ```
 
-A forwarder string leads to the entry in the destination module, as in a PE. A dynamic entry is an entry that the emulator adds at run time, when the guest asks for a function that the export table does not have. The registry and `GetProcAddress` find dynamic entries, but the export table does not get them.
+A forwarder string leads to the entry in the destination module, as in a PE. A dynamic entry is an entry that the emulator adds at run time, when the guest asks for a function that the export table does not have. The registry and `GetProcAddress` find dynamic entries, and the registry also adds them to the export directory of the module in memory.
 
 ## Modules and export tables
 
 `ApiModuleLoader` takes the names and ordinals of a module from its export manifest or from its ordinal names, if the module has one of them. Otherwise it uses the declarations of the DLL in the signature database and the function and data handlers of the DLL. The export table also has the declarations that the emulator cannot call from the signature, and each of them has an entry where you can set a breakpoint. The loader leaves out the declarations for the other architecture. It does not add `A` or `W` variants.
 
-A placeholder for an unknown module is a mapped PE with valid headers and a `.dyn` section, but no exports.
+A placeholder for an unknown module is a mapped PE with valid headers, a `.dyn` section and an export directory without exports.
 
 Each file `speakeasy/resources/win32/exports/<arch>/<module>.json` records the export directory of one real Windows binary: the directory name, the ordinals, the names, the forwarder strings and the code or data kind. `speakeasy/resources/win32/exports/README.md` tells where the binaries come from and gives the format. The manifest names and ordinals define the EAT, with the ordinal-only entries, so an import by ordinal gets the same function as on the Windows build of the manifest. A handler name that is not in the manifest gets an ordinal after the highest manifest ordinal.
 
@@ -52,7 +52,7 @@ If a patch makes the public entry return or jump to a different address, the gue
 
 ## Dynamic entries
 
-Each synthetic image has a `.dyn` section of 64 KiB, with space for 2,048 dynamic entries. When the guest asks for the same function again, it gets the same address. A new dynamic entry does not change the EAT of the module, its `SizeOfImage`, its section layout or the existing addresses.
+Each synthetic image has a `.dyn` section of 64 KiB, with space for 2,048 dynamic entries. When the guest asks for the same function again, it gets the same address. The export directory has room for one export for each slot of `.dyn`, and 64 KiB for their names. The registry gives a new name the next free EAT entry, and puts its name pointer in byte order, so that a binary search finds the name. `GetProcAddress` by the ordinal of that EAT entry gives the same entry. The registry puts a new ordinal in the EAT entry of that ordinal. So a debugger, or a tool that reads a memory dump, finds the entry in the export directory. A client that reads the export directory only when the module loads does not see the entries that the registry adds later. A new dynamic entry does not change the `SizeOfImage` of the module, its section layout or the existing addresses. If the registry cannot add the entry, for example because the directory is full or the guest changed it, the entry works, but the export directory does not list it.
 
 A placeholder for an unknown module can give dynamic entries. For a module with known exports, a lookup of a name that the module does not export fails, except when the signature database declares the name for that DLL, `apis.stubs` is set or a user hook exists for the name. A failed `GetProcAddress` sets `ERROR_PROC_NOT_FOUND`. The import binding of the loader and the `get_proc` interface can make dynamic entries for missing exports of a synthetic module. So the import gets an address, and a call to it later gives an unsupported API error that names the function.
 
@@ -72,7 +72,7 @@ If a handler changes PC, SP, the return address or the current run, the emulator
 
 A resume or a step is one action, also when the run passes through API calls. When you step over the last jump of a trampoline, the intercepted call or the guest jump completes, and no instruction of the caller runs. A pending watchpoint or interrupt stops the debugger before the handler runs. A memory watchpoint stops after the instruction completes, so a resume does not do the guest write again.
 
-`Speakeasy.get_symbols()` returns a `{address: (dll, name)}` snapshot with the registry exports, the dynamic entries and the other kernel symbols. If two symbols have the same address, the registry entry wins. `get_symbol_from_address(address)` finds public entries, addresses inside a trampoline and exact kernel symbols. `Speakeasy.get_api_symbols()` returns a snapshot of the function and data labels, with the dynamic entries and the internal callback entries. It does not include the traps or the EAT forwarder strings. Take a new snapshot after the emulator resolves more modules or functions. The PE exports do not have the dynamic entries.
+`Speakeasy.get_symbols()` returns a `{address: (dll, name)}` snapshot with the registry exports, the dynamic entries and the other kernel symbols. If two symbols have the same address, the registry entry wins. `get_symbol_from_address(address)` finds public entries, addresses inside a trampoline and exact kernel symbols. `Speakeasy.get_api_symbols()` returns a snapshot of the function and data labels, with the dynamic entries and the internal callback entries. It does not include the traps or the EAT forwarder strings. Take a new snapshot after the emulator resolves more modules or functions. The export directory in memory also lists the dynamic entries.
 
 Under the debugger, a memory fault stops the debugger, and the run ends when you resume. A change of the registers or PC at this stop does not let the run continue.
 

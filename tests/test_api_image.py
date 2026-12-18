@@ -113,7 +113,8 @@ def test_ordinal_aliases_share_an_entry_and_forwarders_keep_eat_strings():
 def test_empty_image_is_a_valid_pe_with_a_dynamic_arena():
     image = build([])
     pe = pefile.PE(data=image_bytes(image))
-    assert not hasattr(pe, "DIRECTORY_ENTRY_EXPORT")
+    assert pe.DIRECTORY_ENTRY_EXPORT.symbols == []
+    assert pe.DIRECTORY_ENTRY_EXPORT.name == b"fixture.dll"
     assert image.exports.entries == ()
     assert ".dyn" in [s.Name.rstrip(b"\0").decode() for s in pe.sections]
     assert pe.OPTIONAL_HEADER.SizeOfImage == image.image_size == len(image_bytes(image))

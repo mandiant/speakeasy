@@ -105,5 +105,6 @@ def test_export_of_another_build_fails_lookup_until_a_guest_import_binds_it(phys
         assert kernel32.get_exports() == before_exports
         assert se.get_symbols()[address] == ("kernel32", name)
         parsed = pefile.PE(data=se.mem_read(kernel32.base, kernel32.image_size))
-        assert name.encode() not in {export.name for export in parsed.DIRECTORY_ENTRY_EXPORT.symbols}
+        mapped = {export.name: kernel32.base + export.address for export in parsed.DIRECTORY_ENTRY_EXPORT.symbols}
+        assert mapped[name.encode()] == address
         assert query_both(se, kernel32, name) == (address, 0, address)

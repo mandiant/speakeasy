@@ -89,17 +89,19 @@ def test_missing_known_export_fails_both_resolvers(dll_emu):
     assert dll_emu.mem_read(output, 4) == b"\0" * 4
 
 
-def test_unknown_module_entries_are_stable_and_leave_pe_unchanged(placeholder_emu):
+def test_unknown_module_entries_are_stable_and_keep_the_pe_layout(placeholder_emu):
     se = placeholder_emu
     handle, _ = call(se, "kernel32", "LoadLibraryA", [alloc(se, b"unknown_vendor.dll\0")])
     assert handle
     before = mapped_pe(se, handle)
-    headers = before.OPTIONAL_HEADER.SizeOfHeaders
     address = get_proc_address(se, handle, "UnknownFunction")
     assert address
     assert get_proc_address(se, handle, "UnknownFunction") == address
     assert get_proc_address(se, handle, "AnotherFunction") not in (0, address)
-    assert se.mem_read(handle, headers) == before.__data__[:headers]
+    after = mapped_pe(se, handle)
+    assert after.OPTIONAL_HEADER.SizeOfImage == before.OPTIONAL_HEADER.SizeOfImage
+    layout = [[(s.Name, s.VirtualAddress, s.Misc_VirtualSize) for s in pe.sections] for pe in (before, after)]
+    assert layout[0] == layout[1]
     assert handle <= address < handle + before.OPTIONAL_HEADER.SizeOfImage
     perms = permissions_at(se, address)
     assert perms & uc.UC_PROT_EXEC
@@ -142,6 +144,7 @@ def test_forwarders_resolve_to_destination_and_keep_eat_strings(dll_emu):
     assert dll_emu.mem_read(module.base, module.image_size) == before
 
 
+@pytest.mark.slow
 def test_dynamic_arena_holds_2048_entries_then_refuses_without_moving_them(dll_emu):
     emu = dll_emu.emu
     emu.load_module_by_name("capacity_vendor")
@@ -152,7 +155,7 @@ def test_dynamic_arena_holds_2048_entries_then_refuses_without_moving_them(dll_e
     last_bytes = emu.mem_read(addresses[-1], 16)
 
     assert emu.get_proc("capacity_vendor", "Overflow") == 0
-    assert emu.get_proc("capacity_vendor", 7) == 0
+    assert emu.get_proc("capacity_vendor", 0x3000) == 0
 
     assert emu.get_proc("capacity_vendor", "Dynamic0") == addresses[0]
     assert emu.get_proc("capacity_vendor", "Dynamic2047") == addresses[-1]
