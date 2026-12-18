@@ -49,6 +49,28 @@ if TYPE_CHECKING:
     from speakeasy.windows.win32 import Win32Emulator
 
 LANG_EN_US = 0x409
+
+EN_US_LOCALE_STRINGS: dict[int, str] = {
+    LCTYPE.LOCALE_ILANGUAGE: f"{LANG_EN_US:04x}",
+    LCTYPE.LOCALE_SLANGUAGE: "English (United States)",
+    LCTYPE.LOCALE_SABBREVLANGNAME: "ENU",
+    LCTYPE.LOCALE_SCOUNTRY: "United States",
+    LCTYPE.LOCALE_IDEFAULTCODEPAGE: str(codepage.OEM_CODE_PAGE),
+    LCTYPE.LOCALE_SISO639LANGNAME: "en",
+    LCTYPE.LOCALE_SISO3166CTRYNAME: "US",
+    LCTYPE.LOCALE_SNAME: "en-US",
+    LCTYPE.LOCALE_SENGLISHDISPLAYNAME: "English (United States)",
+    LCTYPE.LOCALE_SENGLISHLANGUAGENAME: "English",
+    LCTYPE.LOCALE_SENGLISHCOUNTRYNAME: "United States",
+    LCTYPE.LOCALE_IDEFAULTANSICODEPAGE: str(codepage.ANSI_CODE_PAGE),
+}
+
+EN_US_LOCALE_NUMBERS: dict[int, int] = {
+    LCTYPE.LOCALE_ILANGUAGE: LANG_EN_US,
+    LCTYPE.LOCALE_IDEFAULTCODEPAGE: codepage.OEM_CODE_PAGE,
+    LCTYPE.LOCALE_IDEFAULTANSICODEPAGE: codepage.ANSI_CODE_PAGE,
+}
+
 NORM_IGNORECASE = 0x1
 MOVEFILE_REPLACE_EXISTING = 0x1
 MOVEFILE_DELAY_UNTIL_REBOOT = 0x4
@@ -368,7 +390,7 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         """
         LCID GetThreadLocale();
         """
-        return 0xC000
+        return LANG_EN_US
 
     @apihook("SetThreadLocale", argc=1)
     def SetThreadLocale(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -376,9 +398,10 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         BOOL SetThreadLocale(
             LCID Locale
         );
+
+        The handler does not change the thread locale.
         """
-        (Locale,) = argv
-        return Locale
+        return True
 
     @apihook("IsValidLocale", argc=2)
     def IsValidLocale(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -5457,28 +5480,36 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             LPTSTR lpLCData,
             int cchData
         );
+
+        The handler gives the en-US values for each LCID, but only for the LCTYPEs in EN_US_LOCALE_STRINGS. For other
+        LCTYPEs it fails with ERROR_INVALID_FLAGS, also when Windows has a value for them.
         """
         Locale, LCType, lpLCData, cchData = argv
 
-        rv = 0
         cw = self.get_char_width(ctx)
+        lctype = LCType & ~(k32defs.LOCALE_NOUSEROVERRIDE | k32defs.LOCALE_USE_CP_ACP | k32defs.LOCALE_RETURN_NUMBER)
 
         ctx.args["Locale"].display = decode(LCID, Locale)
-        ctx.args["LCType"].display = decode(LCTYPE, LCType)
-        locale_data = ""
-        if LCType == LCTYPE.LOCALE_SENGLISHCOUNTRYNAME:
-            locale_data = "United States"
-        elif LCType == LCTYPE.LOCALE_SENGLISHLANGUAGENAME:
-            locale_data = "English"
+        ctx.args["LCType"].display = decode(LCTYPE, lctype)
 
-        if locale_data:
-            rv = len(locale_data) + 1
-            if cchData:
-                if cchData < rv:
-                    emu.set_last_error(windefs.ERROR_INSUFFICIENT_BUFFER)
-                    return 0
-                self.write_mem_string(locale_data, lpLCData, cw)
+        if LCType & k32defs.LOCALE_RETURN_NUMBER:
+            if lctype not in EN_US_LOCALE_NUMBERS:
+                emu.set_last_error(windefs.ERROR_INVALID_FLAGS)
+                return 0
+            data = struct.pack("<I", EN_US_LOCALE_NUMBERS[lctype])
+        elif lctype in EN_US_LOCALE_STRINGS:
+            text = EN_US_LOCALE_STRINGS[lctype] + "\x00"
+            data = text.encode("utf-16le") if cw == 2 else codepage.encode_ansi(text)
+        else:
+            emu.set_last_error(windefs.ERROR_INVALID_FLAGS)
+            return 0
 
+        rv = len(data) // cw
+        if cchData:
+            if cchData < rv:
+                emu.set_last_error(windefs.ERROR_INSUFFICIENT_BUFFER)
+                return 0
+            self.mem_write(lpLCData, data)
         return rv
 
     @apihook("IsWow64Process", argc=2)
@@ -6260,7 +6291,7 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         """
         LANGID GetUserDefaultUILanguage();
         """
-        return 0xFFFF
+        return LANG_EN_US
 
     @apihook("SetCurrentDirectory", argc=1)
     def SetCurrentDirectory(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -6782,7 +6813,7 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         """
         LANGID GetThreadUILanguage();
         """
-        return 0xFFFF
+        return LANG_EN_US
 
     @apihook("SetConsoleHistoryInfo", argc=1)
     def SetConsoleHistoryInfo(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -7252,7 +7283,7 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         """
         LANGID GetSystemDefaultLangID();
         """
-        return True
+        return LANG_EN_US
 
     @apihook("ResetEvent", argc=1)
     def ResetEvent(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -7820,8 +7851,7 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         """
         LCID GetUserDefaultLCID();
         """
-        # https://docs.microsoft.com/en-us/windows/win32/intl/locale-user-default
-        return LCID.LOCALE_USER_DEFAULT
+        return LANG_EN_US
 
     def enum_locales(self, cw: int, proc: int, names: list[str], *args: int):
         """
@@ -7883,8 +7913,7 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         """
         LCID GetSystemDefaultLCID();
         """
-        # https://learn.microsoft.com/en-us/windows/win32/intl/locale-system-default
-        return LCID.LOCALE_SYSTEM_DEFAULT
+        return LANG_EN_US
 
     @apihook("GetTempFileName", argc=4)
     def GetTempFileName(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):

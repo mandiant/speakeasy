@@ -398,8 +398,18 @@
       "doc": "The LCType values of GetLocaleInfo. The SDK has no enum type for them.",
       "flags": false,
       "names": [
+        "LOCALE_ILANGUAGE",
+        "LOCALE_SLANGUAGE",
+        "LOCALE_SABBREVLANGNAME",
+        "LOCALE_SCOUNTRY",
+        "LOCALE_IDEFAULTCODEPAGE",
+        "LOCALE_SISO639LANGNAME",
+        "LOCALE_SISO3166CTRYNAME",
+        "LOCALE_SNAME",
+        "LOCALE_SENGLISHDISPLAYNAME",
         "LOCALE_SENGLISHLANGUAGENAME",
-        "LOCALE_SENGLISHCOUNTRYNAME"
+        "LOCALE_SENGLISHCOUNTRYNAME",
+        "LOCALE_IDEFAULTANSICODEPAGE"
       ]
     },
     "SOCKET_OPTION": {
