@@ -279,10 +279,11 @@ def test_create_dialog_indirect_param_passes_init_param_in_lparam(request: pytes
     se: Speakeasy = request.getfixturevalue(fixture)
     parent = 0x1234
     rv, _ = call(se, "user32", "CreateDialogIndirectParamA", [0, alloc(se, b"\x00" * 32), parent, 0x401000, 0xBEEF])
+    assert rv is None
     assert se.emu.get_pc() == 0x401000
     hdlg, msg, wparam, lparam = se.emu.get_func_argv(e_arch.CALL_CONV_STDCALL, 4)
-    assert (hdlg, msg, wparam, lparam) == (rv, 0x110, 0, 0xBEEF)
-    assert hdlg != parent
+    assert (msg, wparam, lparam) == (0x110, 0, 0xBEEF)
+    assert hdlg and hdlg != parent
 
 
 def test_oem_to_char_copies_the_string_and_its_nul(dll_emu: Speakeasy) -> None:
@@ -866,3 +867,77 @@ def test_create_window_sends_wm_create_to_the_procedure_that_wm_nccreate_set(con
 def test_update_window_sends_wm_paint_to_the_current_window_procedure(config: dict) -> None:
     messages, _, subclass = run_subclassing_window(config)
     assert messages[2:] == [(subclass, WM_PAINT)]
+
+
+WH_CBT = 5
+HCBT_CREATEWND = 3
+WM_INITDIALOG = 0x110
+
+
+def run_with_cbt_hook(
+    config: dict, create: Callable[[Speakeasy, int], None], hook_result: int = 0
+) -> list[tuple[int | str, ...]]:
+    """Set a WH_CBT hook, call ``create``, and return the calls to the hook and the procedure, then the API result."""
+    with Speakeasy(config=config) as se:
+        se.run_shellcode(se.load_shellcode(data=b"\xc3", arch="x86"))
+        hook = se.mem_alloc(0x100)
+        procedure = hook + 0x10
+        se.mem_write(hook, b"\xb8" + struct.pack("<I", hook_result) + b"\xc2\x0c\x00")  # mov eax, hook_result; ret 12
+        se.mem_write(procedure, b"\xb8\x01\x00\x00\x00\xc2\x10\x00")  # mov eax, 1; ret 16
+        calls: list[tuple[int | str, ...]] = []
+
+        def record(emu: Any, address: int, size: int) -> None:
+            sp = se.get_stack_ptr()
+            if address == hook:
+                code, hwnd, cbt = struct.unpack("<3I", se.mem_read(sp + 4, 12))
+                calls.append(("hook", code, hwnd, struct.unpack("<I", se.mem_read(cbt, 4))[0]))
+            else:
+                calls.append(("procedure", *struct.unpack("<4I", se.mem_read(sp + 4, 16))))
+
+        se.add_code_hook(record, begin=hook, end=hook)
+        se.add_code_hook(record, begin=procedure, end=procedure)
+        thread_id = se.emu.get_current_thread().id
+        se.call(se.emu.get_proc("user32", "SetWindowsHookExA"), params=[WH_CBT, hook, 0, thread_id])
+        create(se, procedure)
+        assert all(run.error is None for run in se.get_report().runs)
+        return [*calls, se.get_report().runs[-1].return_value & 0xFFFFFFFF]
+
+
+def create_window_with_procedure(se: Speakeasy, procedure: int) -> None:
+    name = se.mem_alloc(0x100)
+    se.mem_write(name, b"cbt\x00")
+    wc = u32defs.WNDCLASSEX(4)
+    wc.cbSize = wc.sizeof()
+    wc.lpfnWndProc = procedure
+    wc.lpszClassName = name
+    se.mem_write(name + 0x10, wc.get_bytes())
+    se.call(se.emu.get_proc("user32", "RegisterClassExA"), params=[name + 0x10])
+    se.call(se.emu.get_proc("user32", "CreateWindowExA"), params=[0, name, 0, WS_POPUP, 10, 20, 30, 40, 0, 0, 0, 0])
+
+
+def test_create_window_calls_the_cbt_hook_before_wm_nccreate(config: dict) -> None:
+    *calls, hwnd = run_with_cbt_hook(config, create_window_with_procedure)
+    assert hwnd
+    assert [call[:3] for call in calls] == [
+        ("hook", HCBT_CREATEWND, hwnd),
+        ("procedure", hwnd, WM_NCCREATE),
+        ("procedure", hwnd, WM_CREATE),
+    ]
+    assert calls[0][3] == calls[1][4]
+
+
+def test_create_window_fails_when_the_cbt_hook_rejects_it(config: dict) -> None:
+    *calls, hwnd = run_with_cbt_hook(config, create_window_with_procedure, hook_result=1)
+    assert hwnd == 0
+    assert [call[:2] for call in calls] == [("hook", HCBT_CREATEWND)]
+
+
+@pytest.mark.parametrize("api", ["CreateDialogIndirectParamA", "DialogBoxParamA"])
+def test_dialogs_call_the_cbt_hook_before_wm_initdialog(config: dict, api: str) -> None:
+    def create_dialog(se: Speakeasy, procedure: int) -> None:
+        template = 101 if api == "DialogBoxParamA" else se.mem_alloc(0x100)
+        se.call(se.emu.get_proc("user32", api), params=[0, template, 0, procedure, 0x1234])
+
+    hook, procedure = run_with_cbt_hook(config, create_dialog)[:2]
+    assert hook[:2] == ("hook", HCBT_CREATEWND)
+    assert procedure[:3] == ("procedure", hook[2], WM_INITDIALOG)
