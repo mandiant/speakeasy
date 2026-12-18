@@ -1100,9 +1100,9 @@ HEXASCIIADDR_DUMP = (
     "0010\t33 34 35 36                                        3456\r\n"
 )
 
-# CryptStringToBinaryA and W on Windows Server 2025 give these results for the cases of
-# tests/bins/crypt_string_cases.c; crypt_string_cases.txt has the output.
-# format, string, cch, then the data, *pdwSkip and the format in *pdwFlags, or None for ERROR_INVALID_DATA
+# CryptStringToBinaryA and W give these results on Windows Server 2025 for the cases of
+# tests/bins/crypt_string_cases.c, and tests/bins/crypt_string_cases.txt has the output. Each row has the format,
+# the string and cch, then the data, *pdwSkip and the format in *pdwFlags, or None for ERROR_INVALID_DATA.
 CRYPT_STRING_CASES = [
     ("BASE64", "aGVsbG8=", 0, (b"hello", 0, "BASE64")),
     ("BASE64", "aGVsbG8", 0, (b"hello", 0, "BASE64")),
@@ -1185,7 +1185,7 @@ def _call_crypt_string_to_binary(
     """
     Return the result, the last error, *pcbBinary, *pdwSkip and *pdwFlags.
 
-    The last error is None for a success, because crypt32 can change it also then.
+    The last error is None for a success, because crypt32 sets it also for some calls that succeed.
     """
     encoding = "utf-16le" if api.endswith("W") else "latin-1"
     pcb = alloc(se, struct.pack("<I", size))

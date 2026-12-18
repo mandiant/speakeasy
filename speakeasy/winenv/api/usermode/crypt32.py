@@ -69,7 +69,8 @@ def decode_base64(s: str, fmt: int = CRYPT_STRING_BASE64) -> tuple[bytes, int]:
     Decode base64 like crypt32, and return the data and the format of its alphabet.
 
     Whitespace is skipped and padding is optional. "-" or "_" selects the URI alphabet, which has
-    no padding, and "+", "/" or "=" selects the standard one. A string in neither alphabet gets fmt.
+    no padding, and "+", "/" or "=" selects the standard one. For a string without these characters,
+    the function returns fmt.
 
     Raises:
         ValueError: if the string is not base64 in one alphabet.
@@ -150,10 +151,10 @@ def decode_hex_dump(s: str, address: bool, ascii: bool) -> bytes:
     return bytes(decoded)
 
 
-def decode_crypt_string(fmt: int, s: str, raw: bytes) -> tuple[bytes, int, int]:
+def decode_crypt_string(fmt: int, s: str, binary: bytes) -> tuple[bytes, int, int]:
     """
     Decode a string like CryptStringToBinary, and return the data, the number of characters before
-    it and the format that decoded it. raw holds the bytes of the string for CRYPT_STRING_BINARY.
+    it and the format that decoded it. For CRYPT_STRING_BINARY, the function returns binary unchanged.
 
     Raises:
         ValueError: if the format is unknown or the string is not in the format.
@@ -161,7 +162,7 @@ def decode_crypt_string(fmt: int, s: str, raw: bytes) -> tuple[bytes, int, int]:
     if fmt in CRYPT_STRING_ANY_FORMATS:
         for candidate in CRYPT_STRING_ANY_FORMATS[fmt]:
             try:
-                return decode_crypt_string(candidate, s, raw)
+                return decode_crypt_string(candidate, s, binary)
             except ValueError:
                 continue
         raise ValueError("no format decodes the string")
@@ -172,7 +173,7 @@ def decode_crypt_string(fmt: int, s: str, raw: bytes) -> tuple[bytes, int, int]:
         data, fmt = decode_base64(s, fmt)
         return data, 0, fmt
     if fmt == CRYPT_STRING_BINARY:
-        return raw, 0, fmt
+        return binary, 0, fmt
     if fmt in (CRYPT_STRING_HEX, CRYPT_STRING_HEXRAW):
         return decode_hex(s), 0, fmt
     if fmt in (CRYPT_STRING_HEXADDR, CRYPT_STRING_HEXASCII, CRYPT_STRING_HEXASCIIADDR):
@@ -207,13 +208,14 @@ class Crypt32(api.ApiHandler):
             DWORD *pdwFlags
         );
 
-        Decodes all formats as crypt32 does, with these differences:
-        - CRYPT_STRING_BINARY copies at most *pcbBinary bytes of the string. crypt32 copies
-          *pcbBinary bytes, also past the end of the string, and reports that count.
-        - CRYPT_STRING_ANY does not try CRYPT_STRING_BINARY when the buffer is too small.
-        - A failed decode writes no bytes, and a buffer that is too small always gives ERROR_MORE_DATA.
-        - The hex dump formats do not check the addresses or the number of bytes on a line.
-        - An empty wide string decodes to no bytes. crypt32 fails with ERROR_INVALID_PARAMETER.
+        The handler decodes each format as crypt32 does, with some differences. For CRYPT_STRING_BINARY,
+        the handler copies the string, but at most *pcbBinary bytes. crypt32 copies and counts
+        *pcbBinary bytes, also past the end of the string. When a decode fails, the handler writes no
+        bytes, and for a buffer that is too small it always gives ERROR_MORE_DATA. crypt32 can write
+        part of the data, can give ERROR_INVALID_DATA for a buffer that is too small, and for
+        CRYPT_STRING_ANY then tries CRYPT_STRING_BINARY. The handler does not check the addresses of a
+        hex dump or the number of bytes on its lines. An empty wide string decodes to no bytes, and
+        crypt32 fails with ERROR_INVALID_PARAMETER.
         """
         cw = self.get_char_width(ctx)
 
@@ -224,7 +226,7 @@ class Crypt32(api.ApiHandler):
         s = raw.decode("utf-16le", "surrogatepass") if cw == 2 else decode_ansi(raw)
         s = s.partition("\x00")[0]
         ctx.args["pszString"].display = s
-        # CRYPT_STRING_BINARY counts bytes, not characters
+        # For CRYPT_STRING_BINARY, cchString counts bytes
         binary = self.mem_read(pszString, cchString or self.mem_string_len(pszString, 1))
 
         def fail(error: int, skip: int = 0) -> int:
