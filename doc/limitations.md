@@ -44,6 +44,8 @@ When a sample creates a child process with `CREATE_SUSPENDED`, `ResumeThread`, `
 
 The ANSI code page is 1252 and the OEM code page is 437. Speakeasy reads and writes `A` strings in code page 1252, so each byte is one character. A character that is not in code page 1252 becomes `?`. `GetCPInfo`, `MultiByteToWideChar` and `WideCharToMultiByte` also support `CP_UTF8` and code page 437, and fail with `ERROR_INVALID_PARAMETER` for other code pages. `IsValidCodePage` returns `TRUE` only for 437, 1252 and 65001. The C runtime uses the C locale, and `setlocale` always returns `"C"`.
 
+The only locale is en-US. The functions that return a LANGID or an LCID, such as `GetUserDefaultLCID` and `GetThreadUILanguage`, return 0x409, and `SetThreadLocale` does not change the thread locale. `GetLocaleInfo` gives the en-US values for each LCID, but only for a small set of LCTYPEs, such as `LOCALE_SNAME`, `LOCALE_SISO3166CTRYNAME` and `LOCALE_IDEFAULTANSICODEPAGE`. For other LCTYPEs it fails with `ERROR_INVALID_FLAGS`.
+
 `lstrcmp`, `lstrcmpi` and `CompareString` approximate the linguistic sort of Windows. The case-insensitive C runtime functions, such as `_stricmp`, fold only `A` to `Z`.
 
 ## CryptoAPI keys

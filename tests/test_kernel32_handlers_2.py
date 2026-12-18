@@ -315,6 +315,25 @@ def test_get_locale_info_counts_characters(emu: Speakeasy, name: str, width: int
     assert emu.mem_read(buf, 14 * width) == "United States\x00".encode(enc)
 
 
+@pytest.mark.parametrize("name, width", [("GetLocaleInfoA", 1), ("GetLocaleInfoW", 2)])
+def test_get_locale_info_gives_en_us(emu: Speakeasy, name: str, width: int) -> None:
+    enc = "utf-8" if width == 1 else "utf-16le"
+    buf = alloc(emu, b"\xcc" * 64 * width)
+    lctype = LCTYPE.LOCALE_SISO3166CTRYNAME | k32defs.LOCALE_NOUSEROVERRIDE
+    assert call(emu, "kernel32", name, [0x400, lctype, buf, 64])[0] == 3
+    assert emu.mem_read(buf, 3 * width) == "US\x00".encode(enc)
+
+    lctype = LCTYPE.LOCALE_IDEFAULTANSICODEPAGE | k32defs.LOCALE_RETURN_NUMBER
+    assert call(emu, "kernel32", name, [0x400, lctype, buf, 4 // width])[0] == 4 // width
+    assert emu.mem_read(buf, 4) == struct.pack("<I", 1252)
+
+    assert call(emu, "kernel32", name, [0x400, LCTYPE.LOCALE_SNAME | k32defs.LOCALE_RETURN_NUMBER, buf, 64])[0] == 0
+    assert last_error(emu) == windefs.ERROR_INVALID_FLAGS
+    set_last_error(emu, 0)
+    assert call(emu, "kernel32", name, [0x400, 0xFFFF, buf, 64])[0] == 0
+    assert last_error(emu) == windefs.ERROR_INVALID_FLAGS
+
+
 @pytest.mark.parametrize("name", ["GetLongPathNameA", "GetLongPathNameW", "GetShortPathNameA", "GetShortPathNameW"])
 def test_path_name_sizes(emu: Speakeasy, name: str) -> None:
     width = 1 if name.endswith("A") else 2
