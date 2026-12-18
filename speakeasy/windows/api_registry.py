@@ -8,20 +8,24 @@ jumps to its trap, and the fetch fault at the trap tells the emulator which API 
 from __future__ import annotations
 
 import functools
+import logging
 import ntpath
-from bisect import bisect_right
+import struct
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from speakeasy import common
 from speakeasy.errors import WindowsEmuError
-from speakeasy.windows.api_image import API_ENTRY_OFFSET, API_SLOT_SIZE, encode_api_stub, encode_jump
+from speakeasy.windows.api_image import API_ENTRY_OFFSET, API_SLOT_SIZE, EXPORT_DIRECTORY, encode_api_stub, encode_jump
 from speakeasy.windows.loaders import ExportEntry, ExportMap, RuntimeModule
 
 if TYPE_CHECKING:
     from speakeasy.windows.winemu import WindowsEmulator
 
+
+logger = logging.getLogger(__name__)
 
 MODULE_EXTENSIONS = (".dll", ".exe", ".sys", ".drv", ".ocx", ".cpl")
 
@@ -93,14 +97,35 @@ def get_stub_patch(exports: ExportMap, arch: int, base: int, first_trap: int, st
     return StubPatch(start, size, int.from_bytes(span, "little"), keep)
 
 
+@dataclass(slots=True)
+class _ExportDirectory:
+    """
+    The export directory of a synthetic module in memory, as the registry last wrote it.
+
+    ``header`` and ``size_field`` are the addresses of the directory and of the size in its data directory entry.
+    ``raw`` has the directory bytes, so that the registry sees a change by the guest. ``names`` has the names in
+    the order of the name pointers. ``pool`` is the address of the next free byte for a name.
+    """
+
+    header: int
+    size_field: int
+    raw: bytes
+    names: list[bytes]
+    pool: int
+    pool_end: int
+    function_capacity: int
+    name_capacity: int
+
+
 @dataclass(eq=False, slots=True)
 class _Module:
     """
     The registry state of one module.
 
     ``entry_hook`` is the block hook that records the call site of a synthetic module. ``dynamic`` has the
-    dynamic entries by name or ordinal, and ``dynamic_addresses`` has their addresses in ascending order.
-    ``dynamic_offset`` is the offset of the next free slot of the ``.dyn`` section.
+    dynamic entries by name and by ordinal, and ``dynamic_addresses`` has their addresses in ascending order.
+    ``dynamic_offset`` is the offset of the next free slot of the ``.dyn`` section. The registry reads
+    ``export_directory`` when it adds the first dynamic entry.
     """
 
     module: RuntimeModule
@@ -110,6 +135,7 @@ class _Module:
     dynamic: dict[str | int, ApiEntry] = field(default_factory=dict)
     dynamic_addresses: list[int] = field(default_factory=list)
     dynamic_offset: int = 0
+    export_directory: _ExportDirectory | None = None
 
 
 class _ModulesByKey:
@@ -142,7 +168,8 @@ class ApiRegistry:
     stub of the export map, and writes all stubs with one write. The registry makes the ``ApiEntry`` of an
     export when a caller first asks for it by address, trap, name or ordinal, because a run uses few of the
     thousands of exports of the synthetic modules. ``dynamic`` adds an entry for a name that a synthetic module
-    does not export. The entry is in a slot of the ``.dyn`` section of the module, and it has its own trap.
+    does not export. The entry is in a slot of the ``.dyn`` section of the module, and it has its own trap. The
+    registry also adds the entry to the export directory of the module in memory.
     """
 
     TRAP_SIZE = 0x100000
@@ -276,7 +303,7 @@ class ApiRegistry:
         for record in self._by_base.records:
             for rva in record.exports.rvas:
                 yield self._get_entry(record, rva)
-            yield from record.dynamic.values()
+            yield from (self._entries[address] for address in record.dynamic_addresses)
 
     def lookup(self, module: RuntimeModule, reference: str | int) -> ApiEntry | None:
         reference = symbol_ref(reference)
@@ -306,22 +333,106 @@ class ApiRegistry:
         reference = symbol_ref(reference)
         slot = self._get_free_slot(record)
         address = slot + API_ENTRY_OFFSET
+        trap = self._allocate_traps(1)
+        ordinal = self._export_dynamic_entry(record, reference, address - module.base)
+        if ordinal is None:
+            logger.debug("cannot add %s to the export directory of %s", reference, module.name)
         export = ExportEntry(
             name=reference if isinstance(reference, str) else None,
             address=address - module.base,
-            ordinal=reference if isinstance(reference, int) else 0,
+            ordinal=reference if isinstance(reference, int) else ordinal or 0,
             kind="function",
         )
-        trap = self._allocate_traps(1)
         entry = ApiEntry(module, export, address, reference if isinstance(reference, str) else None, trap)
         stub = encode_api_stub(module.arch, address, trap).ljust(API_SLOT_SIZE - API_ENTRY_OFFSET, b"\xcc")
         self.emu.mem_write(slot, b"\x90" * API_ENTRY_OFFSET + stub)
         self._entries[address] = entry
         self._dynamic_traps[trap] = entry
         record.dynamic[reference] = entry
+        if ordinal is not None:
+            record.dynamic[ordinal] = entry
         record.dynamic_addresses.append(address)
         record.dynamic_offset += API_SLOT_SIZE
         return entry
+
+    def _read_export_directory(self, record: _Module) -> _ExportDirectory:
+        """Read the export directory that ``build_api_image`` wrote for a synthetic module."""
+        module = record.module
+        base = module.base
+        edata = next(s for s in module.sections if s.name == ".edata")
+        optional = base + int.from_bytes(self.emu.mem_read(base + 0x3C, 4), "little") + 0x18
+        magic = int.from_bytes(self.emu.mem_read(optional, 2), "little")
+        entry = optional + (112 if magic == 0x20B else 96)
+        rva, size = struct.unpack("<II", self.emu.mem_read(entry, 8))
+        raw = self.emu.mem_read(base + rva, struct.calcsize(EXPORT_DIRECTORY))
+        *_, eat, name_pointers, name_ordinals = struct.unpack(EXPORT_DIRECTORY, raw)
+        return _ExportDirectory(
+            header=base + rva,
+            size_field=entry + 4,
+            raw=raw,
+            names=sorted(name.encode("ascii") for name in record.exports.names),
+            pool=base + rva + size,
+            pool_end=base + edata.virtual_address + edata.virtual_size,
+            function_capacity=(name_pointers - eat) // 4,
+            name_capacity=(name_ordinals - name_pointers) // 4,
+        )
+
+    def _export_dynamic_entry(self, record: _Module, reference: str | int, rva: int) -> int | None:
+        """
+        Add a dynamic entry to the export directory of its module, so that a reader of the mapped image finds it.
+
+        A name gets the next free EAT entry and a name pointer in byte order, so that a binary search finds it. An
+        ordinal gets the EAT entry of the ordinal. Return the ordinal of the entry. Return None, and leave the
+        directory as it is, if the name is not ASCII, the directory has no room for the entry or the guest changed
+        the directory.
+        """
+        directory = record.export_directory
+        if directory is None:
+            directory = record.export_directory = self._read_export_directory(record)
+        if self.emu.mem_read(directory.header, len(directory.raw)) != directory.raw:
+            return None
+        fields: tuple[int, ...] = struct.unpack(EXPORT_DIRECTORY, directory.raw)
+        *head, ordinal_base, functions, names, eat, name_pointers, name_ordinals = fields
+        base = record.module.base
+        if isinstance(reference, int):
+            index = reference - ordinal_base
+            eat_slot = base + eat + index * 4
+            if not 0 <= index < directory.function_capacity or any(self.emu.mem_read(eat_slot, 4)):
+                return None
+            functions = max(functions, index + 1)
+        else:
+            index = functions
+            try:
+                name = reference.encode("ascii")
+            except UnicodeEncodeError:
+                return None
+            if (
+                index >= directory.function_capacity
+                or ordinal_base + index > 0xFFFF
+                or names >= directory.name_capacity
+                or directory.pool + len(name) + 1 > directory.pool_end
+            ):
+                return None
+            position = bisect_left(directory.names, name)
+            moved = names - position
+            pointers = self.emu.mem_read(base + name_pointers + position * 4, moved * 4)
+            ordinals = self.emu.mem_read(base + name_ordinals + position * 2, moved * 2)
+            self.emu.mem_write(directory.pool, name + b"\0")
+            pointer = struct.pack("<I", directory.pool - base)
+            self.emu.mem_write(base + name_pointers + position * 4, pointer + pointers)
+            self.emu.mem_write(base + name_ordinals + position * 2, struct.pack("<H", index) + ordinals)
+            directory.names.insert(position, name)
+            directory.pool += len(name) + 1
+            self.emu.mem_write(directory.size_field, struct.pack("<I", directory.pool - directory.header))
+            eat_slot = base + eat + index * 4
+            functions += 1
+            names += 1
+        self.emu.mem_write(eat_slot, struct.pack("<I", rva))
+        directory.raw = struct.pack(
+            EXPORT_DIRECTORY, *head, ordinal_base, functions, names, eat, name_pointers, name_ordinals
+        )
+        self.emu.mem_write(directory.header, directory.raw)
+        return ordinal_base + index
 
     def add_jump(self, module: RuntimeModule, target: int) -> int:
         """

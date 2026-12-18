@@ -14,7 +14,7 @@ NSIS_INSTALLER = "0ef34c5d595dc3d165d54bf14cc994de39d4009d4ea5762e3e74385437d2a1
 
 
 def make_native_dll(emu, path, result=1, entry_point=True, forwarder=False, fault=None, fault_body=None):
-    base, _ = emu.get_valid_ranges(0x20000, addr=0x62000000)
+    base, _ = emu.get_valid_ranges(0x40000, addr=0x62000000)
     image = build_api_image(
         name="guest_dependency",
         arch=emu.arch,
@@ -288,7 +288,7 @@ def test_startup_initializer_failure_continues_startup(config, tmp_path, result,
     try:
         builder.load_shellcode(data=b"\xc3", arch="x86")
         first = make_native_dll(builder.emu, tmp_path / "first.dll", result=result, fault=fault)
-        builder.mem_alloc(0x20000, base=image_base(tmp_path / "first.dll"))
+        builder.mem_alloc(0x40000, base=image_base(tmp_path / "first.dll"))
         second = make_native_dll(builder.emu, tmp_path / "second.dll")
     finally:
         builder.shutdown()

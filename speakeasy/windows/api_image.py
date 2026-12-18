@@ -23,6 +23,10 @@ API_SLOT_SIZE = 32
 API_ENTRY_OFFSET = 16
 API_DATA_SIZE = 0x100
 API_DYNAMIC_SIZE = 0x10000
+# The export directory has room for one export per slot of the .dyn section, and for the names of these exports.
+API_DYNAMIC_EXPORTS = API_DYNAMIC_SIZE // API_SLOT_SIZE
+API_DYNAMIC_NAMES_SIZE = 0x10000
+EXPORT_DIRECTORY = "<IIHHIIIIIII"
 SYNTHETIC_ORDINAL_BASE = 0xC000
 # Only these synthetic modules keep the forwarder strings of their manifest. In the other modules, a
 # forwarded export such as kernel32!HeapAlloc runs the handler of its own module.
@@ -121,7 +125,9 @@ def build_api_image(
     data = bytearray(data_size)
     text_rva = 0x1000
     edata_rva = text_rva + len(text)
-    edata = bytearray(40 + span * 4 + len(names) * 6) if assigned else bytearray()
+    function_capacity = span + API_DYNAMIC_EXPORTS
+    name_capacity = len(names) + API_DYNAMIC_EXPORTS
+    edata = bytearray(40 + function_capacity * 4 + name_capacity * 6)
 
     def string_rva(value: str) -> int:
         rva = edata_rva + len(edata)
@@ -129,11 +135,11 @@ def build_api_image(
         return rva
 
     dll_name = name + ("" if name.lower().endswith(".dll") else ".dll")
-    dll_rva = string_rva(dll_name) if assigned else 0
+    dll_rva = string_rva(dll_name)
     name_rvas = {s.name: string_rva(s.name) for s, _ in assigned if s.name is not None}
     forward_rvas = {o: string_rva(s.forwarder) for o, s in sorted(targets.items()) if s.forwarder is not None}
     export_size = len(edata)
-    edata.extend(b"\0" * (_align(max(1, export_size)) - export_size))
+    edata.extend(b"\0" * (_align(export_size + API_DYNAMIC_NAMES_SIZE) - export_size))
     data_rva = edata_rva + len(edata)
     dyn_rva = data_rva + len(data)
     image_size = dyn_rva + API_DYNAMIC_SIZE
@@ -152,32 +158,31 @@ def build_api_image(
             text[slot : slot + API_ENTRY_OFFSET] = b"\x90" * API_ENTRY_OFFSET
             rvas[ordinal] = text_rva + slot + API_ENTRY_OFFSET
             function_index += 1
-    if assigned:
-        eat_offset = 40
-        name_offset = eat_offset + span * 4
-        ordinal_offset = name_offset + len(names) * 4
-        struct.pack_into(
-            "<IIHHIIIIIII",
-            edata,
-            0,
-            0,
-            0,
-            0,
-            0,
-            dll_rva,
-            ordinal_base,
-            span,
-            len(names),
-            edata_rva + eat_offset,
-            edata_rva + name_offset,
-            edata_rva + ordinal_offset,
-        )
-        for ordinal, rva in rvas.items():
-            struct.pack_into("<I", edata, eat_offset + (ordinal - ordinal_base) * 4, rva)
-        for i, (spec, ordinal) in enumerate((s, o) for s, o in assigned if s.name is not None):
-            assert spec.name is not None
-            struct.pack_into("<I", edata, name_offset + i * 4, name_rvas[spec.name])
-            struct.pack_into("<H", edata, ordinal_offset + i * 2, ordinal - ordinal_base)
+    eat_offset = 40
+    name_offset = eat_offset + function_capacity * 4
+    ordinal_offset = name_offset + name_capacity * 4
+    struct.pack_into(
+        EXPORT_DIRECTORY,
+        edata,
+        0,
+        0,
+        0,
+        0,
+        0,
+        dll_rva,
+        ordinal_base,
+        span,
+        len(names),
+        edata_rva + eat_offset,
+        edata_rva + name_offset,
+        edata_rva + ordinal_offset,
+    )
+    for ordinal, rva in rvas.items():
+        struct.pack_into("<I", edata, eat_offset + (ordinal - ordinal_base) * 4, rva)
+    for i, (spec, ordinal) in enumerate((s, o) for s, o in assigned if s.name is not None):
+        assert spec.name is not None
+        struct.pack_into("<I", edata, name_offset + i * 4, name_rvas[spec.name])
+        struct.pack_into("<H", edata, ordinal_offset + i * 2, ordinal - ordinal_base)
 
     headers = bytearray(0x1000)
     headers[:2] = b"MZ"
@@ -201,8 +206,7 @@ def build_api_image(
     else:
         struct.pack_into("<IIIIII", headers, opt + 72, 0x12000, 0x1000, 0x100000, 0x1000, 0, 16)
     directory_offset = opt + (112 if is64 else 96)
-    if assigned:
-        struct.pack_into("<II", headers, directory_offset, edata_rva, export_size)
+    struct.pack_into("<II", headers, directory_offset, edata_rva, export_size)
     rx = common.PERM_MEM_READ | common.PERM_MEM_EXEC
     rw = common.PERM_MEM_READ | common.PERM_MEM_WRITE
     contents = [
