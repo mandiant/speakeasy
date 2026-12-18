@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import hmac
+import re
 import struct
 from typing import TYPE_CHECKING
 
@@ -19,8 +20,38 @@ if TYPE_CHECKING:
     from speakeasy.windows.win32 import Win32Emulator
 
 
-CRYPT_STRING_BASE64 = 1
-BASE64_ALPHABET = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+CRYPT_STRING_BASE64HEADER = 0x0
+CRYPT_STRING_BASE64 = 0x1
+CRYPT_STRING_BINARY = 0x2
+CRYPT_STRING_BASE64REQUESTHEADER = 0x3
+CRYPT_STRING_HEX = 0x4
+CRYPT_STRING_HEXASCII = 0x5
+CRYPT_STRING_BASE64_ANY = 0x6
+CRYPT_STRING_ANY = 0x7
+CRYPT_STRING_HEX_ANY = 0x8
+CRYPT_STRING_BASE64X509CRLHEADER = 0x9
+CRYPT_STRING_HEXADDR = 0xA
+CRYPT_STRING_HEXASCIIADDR = 0xB
+CRYPT_STRING_HEXRAW = 0xC
+CRYPT_STRING_BASE64URI = 0xD
+CRYPT_STRING_STRICT = 0x20000000
+
+# The formats that the *_ANY formats try, in order
+CRYPT_STRING_ANY_FORMATS = {
+    CRYPT_STRING_BASE64_ANY: (CRYPT_STRING_BASE64HEADER, CRYPT_STRING_BASE64),
+    CRYPT_STRING_ANY: (CRYPT_STRING_BASE64HEADER, CRYPT_STRING_BASE64, CRYPT_STRING_BINARY),
+    CRYPT_STRING_HEX_ANY: (
+        CRYPT_STRING_HEXADDR,
+        CRYPT_STRING_HEXASCIIADDR,
+        CRYPT_STRING_HEX,
+        CRYPT_STRING_HEXRAW,
+        CRYPT_STRING_HEXASCII,
+    ),
+}
+BASE64_ALPHABET = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/-_")
+HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+WHITESPACE = " \t\r\n"
+HEX_PAIRS = re.compile(r"(?:[ \t\r\n]*[0-9a-fA-F]{2})*[ \t\r\n]*")
 
 DPAPI_VERSION = 1
 DPAPI_PROVIDER = bytes.fromhex("d08c9ddf0115d1118c7a00c04fc297eb")
@@ -33,15 +64,122 @@ CERT_SYSTEM_STORE_CURRENT_USER = 0x00010000
 CERT_SYSTEM_STORE_LOCAL_MACHINE = 0x00020000
 
 
-def decode_base64(s):
+def decode_base64(s: str, fmt: int = CRYPT_STRING_BASE64) -> tuple[bytes, int]:
     """
-    Decode base64 like crypt32: whitespace is skipped and any other character outside the alphabet is an error.
+    Decode base64 like crypt32, and return the data and the format of its alphabet.
+
+    Whitespace is skipped and padding is optional. "-" or "_" selects the URI alphabet, which has
+    no padding, and "+", "/" or "=" selects the standard one. A string in neither alphabet gets fmt.
+
+    Raises:
+        ValueError: if the string is not base64 in one alphabet.
     """
-    chars = "".join(c for c in s if c not in " \t\r\n")
+    chars = "".join(c for c in s if c not in WHITESPACE)
     data = chars.rstrip("=")
-    if len(chars) - len(data) > 2 or len(data) % 4 == 1 or not BASE64_ALPHABET.issuperset(data):
+    uri = "-" in data or "_" in data
+    standard = "+" in data or "/" in data or len(data) < len(chars)
+    if (uri and standard) or len(chars) - len(data) > 2 or len(data) % 4 == 1 or not BASE64_ALPHABET.issuperset(data):
         raise ValueError("invalid base64 string")
-    return base64.b64decode(data + "=" * (-len(data) % 4))
+    if uri:
+        fmt = CRYPT_STRING_BASE64URI
+    elif standard:
+        fmt = CRYPT_STRING_BASE64
+    decoded = base64.b64decode(data + "=" * (-len(data) % 4), altchars=b"-_" if uri else None)
+    return decoded, fmt
+
+
+def decode_base64_header(s: str) -> tuple[bytes, int]:
+    """
+    Decode standard base64 between a "-----BEGIN" line and an "-----END" line with any labels,
+    and return the data and the number of characters before the BEGIN line.
+
+    Raises:
+        ValueError: if a line is missing or the body is not standard base64.
+    """
+    begin = s.find("-----BEGIN")
+    body = s.find("\n", begin) + 1
+    end = s.find("-----END", body)
+    if begin < 0 or body == 0 or end < 0:
+        raise ValueError("invalid base64 header")
+    data, fmt = decode_base64(s[body:end])
+    if fmt != CRYPT_STRING_BASE64:
+        raise ValueError("invalid base64 header")
+    return data, begin
+
+
+def decode_hex(s: str) -> bytes:
+    """
+    Decode pairs of hex digits. Whitespace can separate the pairs, but not the two digits of a pair.
+
+    Raises:
+        ValueError: if the string has other characters.
+    """
+    if not HEX_PAIRS.fullmatch(s):
+        raise ValueError("invalid hex string")
+    return bytes.fromhex(s)
+
+
+def decode_hex_dump(s: str, address: bool, ascii: bool) -> bytes:
+    """
+    Decode the lines of a hex dump as CryptBinaryToString writes them: an optional address of 4 to 8
+    hex digits, then bytes as tokens of two hex digits.
+
+    With ascii, a line has at most 16 bytes and ends at the first token that is not a byte, which
+    skips the ASCII column. A token in the ASCII column that looks like a byte is a byte, as in crypt32.
+
+    Raises:
+        ValueError: if an address is invalid, a line has no bytes, or, without ascii, a token is not a byte.
+    """
+    decoded = bytearray()
+    for line in s.split("\n"):
+        tokens = line.split()
+        if not tokens:
+            continue
+        if address:
+            addr = tokens.pop(0)
+            if not 4 <= len(addr) <= 8 or not HEX_DIGITS.issuperset(addr):
+                raise ValueError("invalid hex dump address")
+        count = 0
+        for token in tokens[:16] if ascii else tokens:
+            if len(token) != 2 or not HEX_DIGITS.issuperset(token):
+                break
+            decoded.append(int(token, 16))
+            count += 1
+        if count == 0 or (not ascii and count < len(tokens)):
+            raise ValueError("invalid hex dump line")
+    return bytes(decoded)
+
+
+def decode_crypt_string(fmt: int, s: str, raw: bytes) -> tuple[bytes, int, int]:
+    """
+    Decode a string like CryptStringToBinary, and return the data, the number of characters before
+    it and the format that decoded it. raw holds the bytes of the string for CRYPT_STRING_BINARY.
+
+    Raises:
+        ValueError: if the format is unknown or the string is not in the format.
+    """
+    if fmt in CRYPT_STRING_ANY_FORMATS:
+        for candidate in CRYPT_STRING_ANY_FORMATS[fmt]:
+            try:
+                return decode_crypt_string(candidate, s, raw)
+            except ValueError:
+                continue
+        raise ValueError("no format decodes the string")
+    if fmt in (CRYPT_STRING_BASE64HEADER, CRYPT_STRING_BASE64REQUESTHEADER, CRYPT_STRING_BASE64X509CRLHEADER):
+        data, skip = decode_base64_header(s)
+        return data, skip, fmt
+    if fmt in (CRYPT_STRING_BASE64, CRYPT_STRING_BASE64URI):
+        data, fmt = decode_base64(s, fmt)
+        return data, 0, fmt
+    if fmt == CRYPT_STRING_BINARY:
+        return raw, 0, fmt
+    if fmt in (CRYPT_STRING_HEX, CRYPT_STRING_HEXRAW):
+        return decode_hex(s), 0, fmt
+    if fmt in (CRYPT_STRING_HEXADDR, CRYPT_STRING_HEXASCII, CRYPT_STRING_HEXASCIIADDR):
+        address = fmt != CRYPT_STRING_HEXASCII
+        ascii = fmt != CRYPT_STRING_HEXADDR
+        return decode_hex_dump(s, address, ascii), 0, fmt
+    raise ValueError("unknown format")
 
 
 class Crypt32(api.ApiHandler):
@@ -68,46 +206,55 @@ class Crypt32(api.ApiHandler):
             DWORD *pdwSkip,
             DWORD *pdwFlags
         );
+
+        Decodes all formats as crypt32 does, with these differences:
+        - CRYPT_STRING_BINARY copies at most *pcbBinary bytes of the string. crypt32 copies
+          *pcbBinary bytes, also past the end of the string, and reports that count.
+        - CRYPT_STRING_ANY does not try CRYPT_STRING_BINARY when the buffer is too small.
+        - A failed decode writes no bytes, and a buffer that is too small always gives ERROR_MORE_DATA.
+        - The hex dump formats do not check the addresses or the number of bytes on a line.
+        - An empty wide string decodes to no bytes. crypt32 fails with ERROR_INVALID_PARAMETER.
         """
         cw = self.get_char_width(ctx)
 
         pszString, cchString, dwFlags, pbBinary, pcbBinary, pdwSkip, pdwFlags = argv
 
-        if not cchString:
-            cchString = self.mem_string_len(pszString, cw)
-        raw = self.mem_read(pszString, cchString * cw)
+        cch = cchString or self.mem_string_len(pszString, cw)
+        raw = self.mem_read(pszString, cch * cw)
         s = raw.decode("utf-16le", "surrogatepass") if cw == 2 else decode_ansi(raw)
         s = s.partition("\x00")[0]
-
-        if dwFlags != CRYPT_STRING_BASE64:
-            # self.logger.info("%s: currently unsupported flags (%08X)" % (api_name, dwFlags))
-            return 1
-
         ctx.args["pszString"].display = s
+        # CRYPT_STRING_BINARY counts bytes, not characters
+        binary = self.mem_read(pszString, cchString or self.mem_string_len(pszString, 1))
+
+        def fail(error: int, skip: int = 0) -> int:
+            if pdwSkip:
+                self.write_dword(pdwSkip, skip)
+            if pdwFlags:
+                self.write_dword(pdwFlags, 0)
+            emu.set_last_error(error)
+            return 0
 
         try:
-            decoded = decode_base64(s)
+            decoded, skip, fmt = decode_crypt_string(dwFlags & ~CRYPT_STRING_STRICT, s, binary)
         except ValueError:
-            emu.set_last_error(windefs.ERROR_INVALID_DATA)
-            return 0
+            if not pbBinary:
+                self.write_dword(pcbBinary, 0)
+            return fail(windefs.ERROR_INVALID_DATA)
 
-        cbBinary = self.read_dword(pcbBinary)
-        out_len = len(decoded)
+        if pbBinary:
+            cbBinary = self.read_dword(pcbBinary)
+            if fmt == CRYPT_STRING_BINARY:
+                decoded = decoded[:cbBinary]
+            elif len(decoded) > cbBinary:
+                return fail(windefs.ERROR_MORE_DATA, skip)
+            self.mem_write(pbBinary, decoded)
 
-        if pbBinary == 0:
-            self.write_dword(pcbBinary, out_len)
-            return 1
-
-        if out_len > cbBinary:
-            emu.set_last_error(windefs.ERROR_MORE_DATA)
-            return 0
-
-        self.mem_write(pbBinary, decoded)
-        self.write_dword(pcbBinary, out_len)
-
+        self.write_dword(pcbBinary, len(decoded))
         if pdwSkip:
-            self.mem_write(pdwSkip, b"\x00" * 4)
-
+            self.write_dword(pdwSkip, skip)
+        if pdwFlags:
+            self.write_dword(pdwFlags, fmt)
         return 1
 
     def read_data_blob(self, addr):

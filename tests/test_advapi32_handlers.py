@@ -17,6 +17,7 @@ from speakeasy.windows.cryptman import CryptContext
 from speakeasy.windows.handles import HandleTable
 from speakeasy.windows.objman import HandleAllocator
 from speakeasy.windows.regman import RegistryManager
+from speakeasy.winenv.api.usermode import crypt32
 from speakeasy.winenv.defs.enums import ENUM_SERVICE_STATE, ENUM_SERVICE_TYPE
 from speakeasy.winenv.defs.nt import ddk
 from speakeasy.winenv.defs.windows import advapi32 as adv32defs
@@ -1084,6 +1085,156 @@ def test_crypt_string_to_binary_skips_line_breaks(dll_emu: Speakeasy, api: str, 
     size = alloc(dll_emu, struct.pack("<I", 0))
     rv, _ = call(dll_emu, "crypt32", api, [alloc(dll_emu, (text + "\x00").encode(encoding)), 0, 1, 0, size, 0, 0])
     assert (rv, _dword(dll_emu, size)) == (1, 15)
+
+
+PEM = "-----BEGIN CERTIFICATE-----\r\naGVsbG8=\r\n-----END CERTIFICATE-----\r\n"
+# What CryptBinaryToStringA writes for DUMP in the hex dump formats
+DUMP = b"hello, world 0123456"
+HEXASCII_DUMP = (
+    "68 65 6c 6c 6f 2c 20 77  6f 72 6c 64 20 30 31 32   hello, world 012\r\n"
+    "33 34 35 36                                        3456\r\n"
+)
+HEXADDR_DUMP = "0000\t68 65 6c 6c 6f 2c 20 77  6f 72 6c 64 20 30 31 32\r\n0010\t33 34 35 36\r\n"
+HEXASCIIADDR_DUMP = (
+    "0000\t68 65 6c 6c 6f 2c 20 77  6f 72 6c 64 20 30 31 32   hello, world 012\r\n"
+    "0010\t33 34 35 36                                        3456\r\n"
+)
+
+# CryptStringToBinaryA and W on Windows Server 2025 give these results for the cases of
+# tests/bins/crypt_string_cases.c; crypt_string_cases.txt has the output.
+# format, string, cch, then the data, *pdwSkip and the format in *pdwFlags, or None for ERROR_INVALID_DATA
+CRYPT_STRING_CASES = [
+    ("BASE64", "aGVsbG8=", 0, (b"hello", 0, "BASE64")),
+    ("BASE64", "aGVsbG8", 0, (b"hello", 0, "BASE64")),
+    ("BASE64", "aGVs bG8=\r\n", 0, (b"hello", 0, "BASE64")),
+    ("BASE64", "aGVsbG8=", 4, (b"hel", 0, "BASE64")),
+    ("BASE64", "68656c6c6f", 0, (bytes.fromhex("ebceb9e9ce9ce9"), 0, "BASE64")),
+    ("BASE64", "-_-_", 0, (b"\xfb\xff\xbf", 0, "BASE64URI")),
+    ("BASE64", PEM, 0, None),
+    ("BASE64URI", "aGVsbG8", 0, (b"hello", 0, "BASE64URI")),
+    ("BASE64URI", "aGVsbG8=", 0, (b"hello", 0, "BASE64")),
+    ("BASE64URI", "-_8=", 0, None),
+    ("BASE64|STRICT", "aGVs bG8=\r\n", 0, (b"hello", 0, "BASE64")),
+    ("BASE64HEADER", PEM, 0, (b"hello", 0, "BASE64HEADER")),
+    ("BASE64HEADER", "junk\r\n" + PEM, 0, (b"hello", 6, "BASE64HEADER")),
+    (
+        "BASE64HEADER",
+        "-----BEGIN ANYTHING-----\r\naGVsbG8=\r\n-----END ANYTHING-----\r\n",
+        0,
+        (b"hello", 0, "BASE64HEADER"),
+    ),
+    (
+        "BASE64HEADER",
+        "-----BEGIN CERTIFICATE-----\r\naGVsbG8=\r\n-----END OTHER-----\r\n",
+        0,
+        (b"hello", 0, "BASE64HEADER"),
+    ),
+    ("BASE64HEADER", "-----BEGIN CERTIFICATE-----\r\naGVsbG8=\r\n", 0, None),
+    ("BASE64HEADER", "-----BEGIN X-----\r\n-_-_\r\n-----END X-----\r\n", 0, None),
+    ("BASE64HEADER", "aGVsbG8=", 0, None),
+    ("BASE64REQUESTHEADER", PEM, 0, (b"hello", 0, "BASE64REQUESTHEADER")),
+    (
+        "BASE64X509CRLHEADER",
+        "-----BEGIN X509 CRL-----\r\naGVsbG8=\r\n-----END X509 CRL-----\r\n",
+        0,
+        (b"hello", 0, "BASE64X509CRLHEADER"),
+    ),
+    ("BASE64_ANY", "aGVsbG8=", 0, (b"hello", 0, "BASE64")),
+    ("BASE64_ANY", PEM, 0, (b"hello", 0, "BASE64HEADER")),
+    ("BASE64_ANY", "hello world!", 0, None),
+    ("ANY", "68656c6c6f", 0, (bytes.fromhex("ebceb9e9ce9ce9"), 0, "BASE64")),
+    ("ANY", "-_-_", 0, (b"\xfb\xff\xbf", 0, "BASE64URI")),
+    ("HEX", "68656c6c6f", 0, (b"hello", 0, "HEX")),
+    ("HEX", "68 65\r\n6c 6c 6f\r\n", 0, (b"hello", 0, "HEX")),
+    ("HEX", "6865 6c6c6f", 0, (b"hello", 0, "HEX")),
+    ("HEX", "68656C6C6F", 0, (b"hello", 0, "HEX")),
+    ("HEX", "68656c6c6f", 4, (b"he", 0, "HEX")),
+    ("HEX", "0000\t68 65", 0, (b"\x00\x00he", 0, "HEX")),
+    ("HEX", "68656c6c6", 0, None),
+    ("HEX", "6 8", 0, None),
+    ("HEX", "0x68 0x65", 0, None),
+    ("HEX", "68:65", 0, None),
+    ("HEXRAW", "68 65 6c 6c 6f", 0, (b"hello", 0, "HEXRAW")),
+    ("HEXASCII", HEXASCII_DUMP, 0, (DUMP, 0, "HEXASCII")),
+    ("HEXASCII", "68 65   ab\r\n", 0, (b"he\xab", 0, "HEXASCII")),
+    ("HEXASCII", "68 65 6c 6c 6f 2c 20 77  6f 72 6c 64 20 30 31 32 33 hello\r\n", 0, (DUMP[:16], 0, "HEXASCII")),
+    ("HEXASCII", "6865                                               he\r\n", 0, None),
+    ("HEXADDR", HEXADDR_DUMP, 0, (DUMP, 0, "HEXADDR")),
+    ("HEXADDR", "0010 68 65", 0, (b"he", 0, "HEXADDR")),
+    ("HEXADDR", "00\t68 65", 0, None),
+    ("HEXADDR", "0000\t6865", 0, None),
+    ("HEXASCIIADDR", HEXASCIIADDR_DUMP, 0, (DUMP, 0, "HEXASCIIADDR")),
+    ("HEX_ANY", "68656c6c6f", 0, (b"hello", 0, "HEX")),
+    ("HEX_ANY", HEXADDR_DUMP, 0, (DUMP, 0, "HEXADDR")),
+    ("HEX_ANY", HEXASCII_DUMP, 0, (DUMP, 0, "HEXASCII")),
+    ("HEX_ANY", HEXASCIIADDR_DUMP, 0, (DUMP, 0, "HEXASCIIADDR")),
+    ("HEX_ANY", "zz", 0, None),
+    ("0xff", "aGVsbG8=", 0, None),
+]
+
+
+def _crypt_string_format(name: str) -> int:
+    if name.startswith("0x"):
+        return int(name, 16)
+    return sum(getattr(crypt32, f"CRYPT_STRING_{part}") for part in name.split("|"))
+
+
+def _call_crypt_string_to_binary(
+    se: Speakeasy, api: str, text: str, cch: int, fmt: str, buf: int, size: int
+) -> tuple[int, int | None, int, int, int]:
+    """
+    Return the result, the last error, *pcbBinary, *pdwSkip and *pdwFlags.
+
+    The last error is None for a success, because crypt32 can change it also then.
+    """
+    encoding = "utf-16le" if api.endswith("W") else "latin-1"
+    pcb = alloc(se, struct.pack("<I", size))
+    skip = alloc(se, b"\xcc" * 4)
+    flags = alloc(se, b"\xcc" * 4)
+    string = alloc(se, (text + "\x00").encode(encoding))
+    rv, _ = call(se, "crypt32", api, [string, cch, _crypt_string_format(fmt), buf, pcb, skip, flags])
+    return rv, None if rv else _last_error(se), _dword(se, pcb), _dword(se, skip), _dword(se, flags)
+
+
+@pytest.mark.parametrize("fmt, text, cch, expected", CRYPT_STRING_CASES)
+def test_crypt_string_to_binary_decodes_like_windows(
+    dll_emu: Speakeasy, fmt: str, text: str, cch: int, expected: tuple[bytes, int, str] | None
+) -> None:
+    start_process(dll_emu)
+    for api in ("CryptStringToBinaryA", "CryptStringToBinaryW"):
+        buf = alloc(dll_emu, b"\xcc" * 256)
+        query = _call_crypt_string_to_binary(dll_emu, api, text, cch, fmt, 0, 0)
+        decode = _call_crypt_string_to_binary(dll_emu, api, text, cch, fmt, buf, 256)
+        if expected is None:
+            assert query == (0, windefs.ERROR_INVALID_DATA, 0, 0, 0), api
+            assert decode == (0, windefs.ERROR_INVALID_DATA, 256, 0, 0), api
+            continue
+        data, skip, used = expected
+        assert query == decode == (1, None, len(data), skip, _crypt_string_format(used)), api
+        assert dll_emu.mem_read(buf, len(data) + 1) == data + b"\xcc", api
+
+
+@pytest.mark.parametrize(
+    "fmt, text, skip", [("BASE64", "aGVsbG8", 0), ("HEX", "68656c6c6f", 0), ("BASE64HEADER", "junk\r\n" + PEM, 6)]
+)
+def test_crypt_string_to_binary_small_buffer_fails_with_more_data(
+    dll_emu: Speakeasy, fmt: str, text: str, skip: int
+) -> None:
+    start_process(dll_emu)
+    for api in ("CryptStringToBinaryA", "CryptStringToBinaryW"):
+        buf = alloc(dll_emu, b"\xcc" * 4)
+        result = _call_crypt_string_to_binary(dll_emu, api, text, 0, fmt, buf, 4)
+        assert result == (0, windefs.ERROR_MORE_DATA, 4, skip, 0), api
+
+
+@pytest.mark.parametrize("api, encoding", [("CryptStringToBinaryA", "latin-1"), ("CryptStringToBinaryW", "utf-16le")])
+def test_crypt_string_to_binary_binary_copies_cch_bytes(dll_emu: Speakeasy, api: str, encoding: str) -> None:
+    start_process(dll_emu)
+    binary = crypt32.CRYPT_STRING_BINARY
+    assert _call_crypt_string_to_binary(dll_emu, api, "hello", 3, "BINARY", 0, 0) == (1, None, 3, 0, binary)
+    buf = alloc(dll_emu, b"\xcc" * 4)
+    assert _call_crypt_string_to_binary(dll_emu, api, "hello", 3, "BINARY", buf, 2) == (1, None, 2, 0, binary)
+    assert dll_emu.mem_read(buf, 3) == "hello".encode(encoding)[:2] + b"\xcc"
 
 
 DPAPI_HEADER = bytes.fromhex("01000000d08c9ddf0115d1118c7a00c04fc297eb")
