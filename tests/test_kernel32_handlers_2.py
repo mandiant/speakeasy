@@ -85,6 +85,28 @@ def test_get_environment_variable_missing(emu: Speakeasy) -> None:
     assert last_error(emu) == windefs.ERROR_ENVVAR_NOT_FOUND
 
 
+@pytest.mark.parametrize(
+    "name",
+    ["", "a=b", "http://user@example.com:8080/a/b%20c.htm?q=1#frag"],
+)
+def test_set_environment_variable_rejects_invalid_names(emu: Speakeasy, name: str) -> None:
+    lp_name = alloc(emu, (name + "\x00").encode("utf-16le"))
+    lp_value = alloc(emu, "x\x00".encode("utf-16le"))
+    set_last_error(emu, 0)
+    rv, _ = call(emu, "kernel32", "SetEnvironmentVariableW", [lp_name, lp_value])
+    assert rv == 0
+    assert last_error(emu) == windefs.ERROR_INVALID_PARAMETER
+    assert name.lower() not in emu.emu.get_env()
+
+
+def test_set_environment_variable_accepts_a_leading_equals(emu: Speakeasy) -> None:
+    lp_name = alloc(emu, "=bitint\x00".encode("utf-16le"))
+    lp_value = alloc(emu, "1\x00".encode("utf-16le"))
+    rv, _ = call(emu, "kernel32", "SetEnvironmentVariableW", [lp_name, lp_value])
+    assert rv == 1
+    assert emu.emu.get_env()["=bitint"] == "1"
+
+
 def test_default_temp_has_no_trailing_backslash_and_get_temp_path_adds_one(
     load_test_bin: Callable[[str], bytes],
 ) -> None:
