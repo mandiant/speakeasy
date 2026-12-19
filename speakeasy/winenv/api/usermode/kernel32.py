@@ -3838,10 +3838,18 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         """
         lpName, lpValue = argv
         cw = self.get_char_width(ctx)
-        if lpName and lpValue:
-            name = self.read_mem_string(lpName, cw)
+        if not lpName:
+            emu.set_last_error(windefs.ERROR_INVALID_PARAMETER)
+            return False
+        name = self.read_mem_string(lpName, cw)
+        ctx.args["lpName"].display = name
+        # Windows rejects an empty name and a name with '=' after the first
+        # character; a leading '=' (such as "=C:") is allowed.
+        if not name or "=" in name[1:]:
+            emu.set_last_error(windefs.ERROR_INVALID_PARAMETER)
+            return False
+        if lpValue:
             val = self.read_mem_string(lpValue, cw)
-            ctx.args["lpName"].display = name
             ctx.args["lpValue"].display = val
             emu.set_env(name, val)
         return True
