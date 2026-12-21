@@ -4329,10 +4329,22 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             emu.set_last_error(windefs.ERROR_SUCCESS)
             return 1
 
-        if lpExistingFileName and lpNewFileName and not dwFlags & MOVEFILE_REPLACE_EXISTING:
+        if lpExistingFileName and lpNewFileName:
+            existing = self.read_mem_string(lpExistingFileName, cw)
             target = self.read_mem_string(lpNewFileName, cw)
-            if self.does_file_exist(target):
-                ctx.args["lpExistingFileName"].display = self.read_mem_string(lpExistingFileName, cw)
+            fm = emu.get_file_manager()
+            # Windows checks that the source exists before it looks at the target, and it never
+            # replaces a directory with the file that MoveFileEx moves.
+            if fm.does_file_exist(existing) and fm.is_directory(target):
+                ctx.args["lpExistingFileName"].display = existing
+                ctx.args["lpNewFileName"].display = target
+                if dwFlags & MOVEFILE_REPLACE_EXISTING:
+                    emu.set_last_error(windefs.ERROR_ACCESS_DENIED)
+                else:
+                    emu.set_last_error(windefs.ERROR_ALREADY_EXISTS)
+                return 0
+            if not dwFlags & MOVEFILE_REPLACE_EXISTING and self.does_file_exist(target):
+                ctx.args["lpExistingFileName"].display = existing
                 ctx.args["lpNewFileName"].display = target
                 emu.set_last_error(windefs.ERROR_ALREADY_EXISTS)
                 return 0

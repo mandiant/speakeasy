@@ -393,6 +393,36 @@ def test_move_file_ex_moves_the_file(strict_fs_emu: Speakeasy) -> None:
     assert open_file(se, "c:\\src.txt") == invalid_handle(se)
 
 
+def test_move_file_ex_does_not_move_a_file_onto_a_directory(strict_fs_emu: Speakeasy) -> None:
+    se = strict_fs_emu
+    assert open_file(se, "c:\\src.txt", OPEN_ALWAYS) != invalid_handle(se)
+    assert call(se, "kernel32", "CreateDirectoryA", [alloc(se, b"c:\\dir\x00"), 0])[0]
+
+    set_last_error(se, windefs.ERROR_SUCCESS)
+    assert move_file_ex(se, "c:\\src.txt", "c:\\dir", 0) == 0
+    assert last_error(se) == windefs.ERROR_ALREADY_EXISTS
+    assert open_file(se, "c:\\src.txt") != invalid_handle(se)
+
+    set_last_error(se, windefs.ERROR_SUCCESS)
+    assert move_file_ex(se, "c:\\src.txt", "c:\\dir", MOVEFILE_REPLACE_EXISTING) == 0
+    assert last_error(se) == windefs.ERROR_ACCESS_DENIED
+    assert open_file(se, "c:\\src.txt") != invalid_handle(se)
+    assert open_file(se, "c:\\dir\\src.txt") == invalid_handle(se)
+
+    assert move_file_ex(se, "c:\\src.txt", "c:\\dir\\dst.txt", 0) == 1
+    assert open_file(se, "c:\\dir\\dst.txt") != invalid_handle(se)
+
+
+def test_move_file_ex_reports_a_missing_source_before_a_directory_target(strict_fs_emu: Speakeasy) -> None:
+    se = strict_fs_emu
+    assert call(se, "kernel32", "CreateDirectoryA", [alloc(se, b"c:\\dir\x00"), 0])[0]
+
+    for flags in (0, MOVEFILE_REPLACE_EXISTING):
+        set_last_error(se, windefs.ERROR_SUCCESS)
+        assert move_file_ex(se, "c:\\missing.txt", "c:\\dir", flags) == 0
+        assert last_error(se) == windefs.ERROR_FILE_NOT_FOUND
+
+
 def call_and_return(se: Speakeasy, dll: str, name: str, argv: list[int]) -> tuple[int, int]:
     """Call a handler, return to the caller, and give the result and the bytes popped from the stack."""
     emu = se.emu
