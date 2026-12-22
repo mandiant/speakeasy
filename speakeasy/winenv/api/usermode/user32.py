@@ -57,6 +57,21 @@ RT_STRING = 6
 
 WS_POPUP = 0x80000000
 WS_CHILD = 0x40000000
+CS_GLOBALCLASS = 0x4000
+
+SYSTEM_WINDOW_CLASSES = frozenset({"BUTTON", "COMBOBOX", "EDIT", "LISTBOX", "MDICLIENT", "SCROLLBAR", "STATIC"})
+WINDOW_CLASS_FIELDS = (
+    "style",
+    "lpfnWndProc",
+    "cbClsExtra",
+    "cbWndExtra",
+    "hInstance",
+    "hIcon",
+    "hCursor",
+    "hbrBackground",
+    "lpszMenuName",
+    "lpszClassName",
+)
 
 # The devices that EnumDisplayDevices lists under each parent device name: one Intel adapter, as in an
 # OptiPlex 7090, with one monitor. Each entry gives DeviceName, DeviceString, StateFlags, DeviceID and DeviceKey.
@@ -395,6 +410,67 @@ class User32(api.ApiHandler):
             cn = self.read_mem_string(wclass.lpszClassName, cw)
 
         return self.sessman.create_window_class(wclass, cn)
+
+    @apihook("GetClassInfo", argc=3)
+    def GetClassInfo(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        Return the attributes of a registered window class.
+
+        For common system controls, Speakeasy returns the class name and DefWindowProc so that
+        a superclass can forward messages through CallWindowProc. The remaining fields are zero.
+        """
+        return self.get_class_info(emu, argv, ctx, extended=False)
+
+    @apihook("GetClassInfoEx", argc=3)
+    def GetClassInfoEx(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """Return the same class attributes as GetClassInfo, plus any registered small icon."""
+        return self.get_class_info(emu, argv, ctx, extended=True)
+
+    def get_class_info(self, emu, argv, ctx, *, extended):
+        hInstance, lpClassName, lpWndClass = argv
+        if not lpClassName or not lpWndClass:
+            emu.set_last_error(windefs.ERROR_INVALID_PARAMETER)
+            return False
+
+        cw = self.get_char_width(ctx)
+        class_name = self.read_mem_string(lpClassName, cw) if lpClassName > 0xFFFF else lpClassName
+        registered = self.sessman.get_window_class(class_name)
+        if not registered and isinstance(class_name, str):
+            registered = next(
+                (
+                    window_class
+                    for name, window_class in self.sessman.window_classes.items()
+                    if isinstance(name, str) and name.casefold() == class_name.casefold()
+                ),
+                None,
+            )
+        if (
+            registered
+            and registered.wclass.hInstance
+            and not hInstance
+            and not registered.wclass.style & CS_GLOBALCLASS
+        ):
+            registered = None
+
+        result_type = u32defs.WNDCLASSEX if extended else u32defs.WNDCLASS
+        result = result_type(emu.get_ptr_size())
+        if extended:
+            # GetClassInfoEx leaves the caller's cbSize unchanged.
+            result.cbSize = int.from_bytes(self.mem_read(lpWndClass, 4), "little")
+        if registered:
+            for field in WINDOW_CLASS_FIELDS:
+                setattr(result, field, getattr(registered.wclass, field))
+            if extended:
+                result.hIconSm = getattr(registered.wclass, "hIconSm", 0)
+        elif isinstance(class_name, str) and class_name.upper() in SYSTEM_WINDOW_CLASSES:
+            result.lpfnWndProc = emu.get_proc("user32", "DefWindowProcW" if cw == 2 else "DefWindowProcA")
+            result.lpszClassName = lpClassName
+        else:
+            emu.set_last_error(windefs.ERROR_CLASS_DOES_NOT_EXIST)
+            return False
+
+        self.mem_write(lpWndClass, result.get_bytes())
+        return True
 
     @apihook("UnregisterClass", argc=2)
     def UnregisterClass(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
