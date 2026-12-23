@@ -31,6 +31,8 @@ EINVAL = 22
 EDOM = 33
 ERANGE = 34
 EILSEQ = 42
+# _controlfp changes these bits of the x87 control word; _EM_DENORMAL (0x80000) is never changed.
+CONTROLFP_MASK = 0x0307031F
 THRD_SUCCESS = 0
 THRD_TIMEDOUT = 2
 # Size of the _Cnd_internal_imp_t that _Cnd_init allocates, on x64
@@ -2232,7 +2234,11 @@ class Msvcrt(api.ApiHandler):
             unsigned int mask
         );
         """
-        return 0
+        new, mask = argv
+        thread = emu.get_current_thread()
+        mask &= CONTROLFP_MASK
+        thread.fp_control_word = (thread.fp_control_word & ~mask) | (new & mask)
+        return thread.fp_control_word
 
     @apihook("strcpy", argc=2, conv=e_arch.CALL_CONV_CDECL)
     def strcpy(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
