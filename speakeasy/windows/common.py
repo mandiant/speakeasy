@@ -175,7 +175,8 @@ class _PeParser(pefile.PE):
     """A pefile PE with the mapped image and the imports that the loaders read."""
 
     def __init__(self, path=None, data=None, emu_path="", fast_load=False):
-        # pefile maps a file that it opens by name, and the mapping stays open until the object is freed.
+        # pefile maps a file that it opens by name, and on Windows the mapping locks the file
+        # until the garbage collector frees the PE.
         if path:
             with open(path, "rb") as f:
                 data = f.read()
@@ -185,9 +186,9 @@ class _PeParser(pefile.PE):
             self.relocate_image(DEFAULT_LOAD_ADDR)
             super().__init__(name=None, data=self.write())
 
-        self.file_size: int = 0
+        self.file_size: int = len(data)
         self.base: int = self.OPTIONAL_HEADER.ImageBase
-        self.hash: str = self._hash_pe(data)
+        self.hash: str = hashlib.sha256(data).hexdigest()
         self.imports: dict[int, tuple[str, str]] = self._get_pe_imports()
         # Windows rounds SizeOfImage up to SectionAlignment, and a section can end in the rounded part.
         alignment = self.OPTIONAL_HEADER.SectionAlignment or 1
@@ -205,10 +206,6 @@ class _PeParser(pefile.PE):
             self.ptr_size: int = 4
         else:
             self.ptr_size = 8
-
-    def _hash_pe(self, data):
-        self.file_size = len(data)
-        return hashlib.sha256(data).hexdigest()
 
     def _get_pe_imports(self):
         pe = self
