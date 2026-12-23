@@ -817,10 +817,15 @@ def test_tls_accepts_an_index_that_tls_alloc_did_not_return(dll_emu: Speakeasy, 
     assert dll_emu.emu.get_last_error() == windefs.ERROR_SUCCESS
 
 
-def lcmap_argv(api: str, src: int, cch_src: int, dst: int, cch_dst: int) -> list[int]:
+NORM_IGNORECASE = 0x1
+LCMAP_UPPERCASE = 0x200
+LCMAP_SORTKEY = 0x400
+
+
+def lcmap_argv(api: str, src: int, cch_src: int, dst: int, cch_dst: int, flags: int = 0) -> list[int]:
     if api == "LCMapStringEx":
-        return [0, 0, src, cch_src, dst, cch_dst, 0, 0, 0]
-    return [0x409, 0, src, cch_src, dst, cch_dst]
+        return [0, flags, src, cch_src, dst, cch_dst, 0, 0, 0]
+    return [0x409, flags, src, cch_src, dst, cch_dst]
 
 
 @pytest.mark.parametrize("api, cw", [("LCMapStringA", 1), ("LCMapStringW", 2), ("LCMapStringEx", 2)])
@@ -837,6 +842,41 @@ def test_lcmap_string_reads_a_nul_terminated_source(dll_emu: Speakeasy, api: str
     rv, _ = call(dll_emu, "kernel32", api, lcmap_argv(api, src, 0xFFFFFFFF, dst, 16))
     assert rv == 6
     assert dll_emu.mem_read(dst, 6 * cw + 1) == encode("hello\0", cw) + b"\xcc"
+
+
+@pytest.mark.parametrize("api, cw", [("LCMapStringA", 1), ("LCMapStringW", 2), ("LCMapStringEx", 2)])
+@pytest.mark.parametrize("flags", [NORM_IGNORECASE, NORM_IGNORECASE | LCMAP_UPPERCASE])
+def test_lcmap_string_rejects_ignorecase_without_sortkey(dll_emu: Speakeasy, api: str, cw: int, flags: int) -> None:
+    start_process(dll_emu)
+    src = alloc(dll_emu, encode("hello\0", cw))
+    dst = alloc(dll_emu, b"\xcc" * 32)
+    rv, _ = call(dll_emu, "kernel32", api, lcmap_argv(api, src, 6, dst, 16, flags))
+    assert rv == 0
+    assert dll_emu.emu.get_last_error() == windefs.ERROR_INVALID_FLAGS
+    assert dll_emu.mem_read(dst, 32) == b"\xcc" * 32
+
+
+@pytest.mark.parametrize("api, cw", [("LCMapStringA", 1), ("LCMapStringW", 2), ("LCMapStringEx", 2)])
+@pytest.mark.parametrize("flags", [NORM_IGNORECASE | LCMAP_SORTKEY, LCMAP_UPPERCASE])
+def test_lcmap_string_accepts_valid_flags(dll_emu: Speakeasy, api: str, cw: int, flags: int) -> None:
+    start_process(dll_emu)
+    src = alloc(dll_emu, encode("hello\0", cw))
+    dst = alloc(dll_emu, b"\xcc" * 32)
+    rv, _ = call(dll_emu, "kernel32", api, lcmap_argv(api, src, 6, dst, 16, flags))
+    assert rv == 6
+    assert dll_emu.mem_read(dst, 6 * cw + 1) == encode("hello\0", cw) + b"\xcc"
+
+
+def test_lcmap_string_checks_the_source_before_the_flags(dll_emu: Speakeasy) -> None:
+    start_process(dll_emu)
+    src = alloc(dll_emu, encode("hello\0", 2))
+    dst = alloc(dll_emu, b"\xcc" * 32)
+    rv, _ = call(dll_emu, "kernel32", "LCMapStringW", lcmap_argv("LCMapStringW", 0, 0, dst, 16, NORM_IGNORECASE))
+    assert rv == 0
+    assert dll_emu.emu.get_last_error() == windefs.ERROR_INVALID_PARAMETER
+    rv, _ = call(dll_emu, "kernel32", "LCMapStringW", lcmap_argv("LCMapStringW", src, 6, 0, 0, NORM_IGNORECASE))
+    assert rv == 0
+    assert dll_emu.emu.get_last_error() == windefs.ERROR_INVALID_FLAGS
 
 
 @pytest.mark.parametrize("api, cw", [("GetStringTypeA", 1), ("GetStringTypeW", 2)])

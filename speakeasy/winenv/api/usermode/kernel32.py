@@ -72,6 +72,7 @@ EN_US_LOCALE_NUMBERS: dict[int, int] = {
 }
 
 NORM_IGNORECASE = 0x1
+LCMAP_SORTKEY = 0x400
 MOVEFILE_REPLACE_EXISTING = 0x1
 MOVEFILE_DELAY_UNTIL_REBOOT = 0x4
 
@@ -3607,6 +3608,9 @@ class Kernel32(ExceptionApis, api.ApiHandler):
 
         if lpSrcStr == 0 or cchSrc == 0:
             emu.set_last_error(windefs.ERROR_INVALID_PARAMETER)
+        elif (dwMapFlags & NORM_IGNORECASE) and not (dwMapFlags & LCMAP_SORTKEY):
+            # NORM_IGNORECASE is a sort flag; Windows accepts it only with LCMAP_SORTKEY.
+            emu.set_last_error(windefs.ERROR_INVALID_FLAGS)
         elif lpDestStr == 0 or cchDest == 0:
             emu.set_last_error(windefs.ERROR_SUCCESS)
             rv = cchSrc
@@ -3653,6 +3657,8 @@ class Kernel32(ExceptionApis, api.ApiHandler):
 
         if lpSrcStr == 0 or cchSrc == 0:
             emu.set_last_error(windefs.ERROR_INVALID_PARAMETER)
+        elif (dwMapFlags & NORM_IGNORECASE) and not (dwMapFlags & LCMAP_SORTKEY):
+            emu.set_last_error(windefs.ERROR_INVALID_FLAGS)
         elif lpDestStr == 0 or cchDest == 0:
             emu.set_last_error(windefs.ERROR_SUCCESS)
             rv = cchSrc
