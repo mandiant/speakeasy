@@ -354,6 +354,8 @@ class Thread(KernelObject):
         self.debug_registers: dict[str, int] = dict.fromkeys(thread_context.DEBUG_REGISTERS, 0)
         self.ctx: Any = self.emu.get_thread_context()
         self.fls: list[int] = []
+        # The x87 control word that msvcrt _controlfp returns and updates; Windows keeps it per thread.
+        self.fp_control_word: int = 0x8001F
         self.suspend_count: int = 0
         self.token: Token = Token(self.emu)
         self.stack_base: int = stack_base

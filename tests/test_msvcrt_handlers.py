@@ -2005,6 +2005,27 @@ def test_thread_local_invalid_parameter_handler_is_per_thread(dll_emu: Speakeasy
 
 
 @pytest.mark.parametrize("emu_name", ["dll_emu", "dll64_emu"])
+def test_controlfp_keeps_the_control_word_per_thread(request: pytest.FixtureRequest, emu_name: str) -> None:
+    se: Speakeasy = request.getfixturevalue(emu_name)
+    start_process(se)
+    first = se.emu.curr_thread
+    assert call(se, "msvcrt", "_controlfp", [0, 0])[0] == 0x8001F
+    assert call(se, "msvcrt", "_controlfp", [260, 0])[0] == 0x8001F
+    assert call(se, "msvcrt", "_controlfp", [64, 1])[0] == 0x8001E
+    assert call(se, "msvcrt", "_controlfp", [16, 5])[0] == 0x8001A
+    assert call(se, "msvcrt", "_controlfp", [8, 0xFFFFFFFF])[0] == 0x80008
+    assert call(se, "msvcrt", "_controlfp", [4, 255])[0] == 0x80004
+    assert call(se, "msvcrt", "_controlfp", [1, 12345])[0] == 0x80005
+    assert call(se, "msvcrt", "_controlfp", [0, 0])[0] == 0x80005
+
+    start_process(se)
+    assert call(se, "msvcrt", "_controlfp", [0, 0])[0] == 0x8001F
+    assert call(se, "msvcrt", "_controlfp", [0, 0x80000])[0] == 0x8001F
+    se.emu.curr_thread = first
+    assert call(se, "msvcrt", "_controlfp", [0, 0])[0] == 0x80005
+
+
+@pytest.mark.parametrize("emu_name", ["dll_emu", "dll64_emu"])
 def test_std_exception_copy_duplicates_an_owned_message(request: pytest.FixtureRequest, emu_name: str) -> None:
     se = request.getfixturevalue(emu_name)
     ptr_size = se.emu.get_ptr_size()
