@@ -4,6 +4,7 @@ import ctypes as ct
 import datetime
 import ntpath
 import os
+import re
 import string
 import struct
 import zlib
@@ -74,6 +75,8 @@ EN_US_LOCALE_NUMBERS: dict[int, int] = {
 NORM_IGNORECASE = 0x1
 MOVEFILE_REPLACE_EXISTING = 0x1
 MOVEFILE_DELAY_UNTIL_REBOOT = 0x4
+
+INTEGER_ATOM_NAME = re.compile(r"#[0-9]+")
 
 DUPLICATE_CLOSE_SOURCE = 0x1
 
@@ -6886,7 +6889,7 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             return 0
 
         ctx.args["lpString"].display = s
-        if s[0] == "#" and int(s[1:]) < ATOM_RESERVED:
+        if INTEGER_ATOM_NAME.fullmatch(s) and int(s[1:]) < ATOM_RESERVED:
             return int(s[1:])
 
         return self.add_local_atom(s)
@@ -6907,7 +6910,7 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             return 0
 
         ctx.args["lpString"].display = s
-        if s[0] == "#" and int(s[1:]) < ATOM_RESERVED:
+        if INTEGER_ATOM_NAME.fullmatch(s) and int(s[1:]) < ATOM_RESERVED:
             return int(s[1:])
 
         atom = self.find_local_atom(s)
