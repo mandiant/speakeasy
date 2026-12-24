@@ -114,9 +114,8 @@ class Bcrypt(api.ApiHandler):
         blob = self.mem_read(pbInput, cbInput)
         ctx.args["pbInput"].display = base64.b64encode(blob).decode("utf-8")
 
-        cm = emu.get_crypt_manager()
         if hAlgorithm and phKey:
-            alg_ctx = cm.get_context(hAlgorithm)
+            alg_ctx = self.get_algorithm(emu, hAlgorithm)
             if not alg_ctx:
                 return ddk.STATUS_INVALID_HANDLE
             hnd = alg_ctx.import_key(blob_type=blob_type, blob=blob, blob_len=cbInput, flags=dwFlags)
@@ -136,7 +135,7 @@ class Bcrypt(api.ApiHandler):
         """
         hAlgorithm, dwFlags = argv
 
-        if not emu.get_crypt_manager().crypt_close(hAlgorithm):
+        if not self.get_algorithm(emu, hAlgorithm) or not emu.get_crypt_manager().crypt_close(hAlgorithm):
             return ddk.STATUS_INVALID_HANDLE
 
         return ddk.STATUS_SUCCESS
@@ -224,7 +223,7 @@ class Bcrypt(api.ApiHandler):
         """
         hAlgorithm, phKey, pbKeyObject, cbKeyObject, pbSecret, cbSecret, dwFlags = argv
 
-        alg_ctx = emu.get_crypt_manager().get_context(hAlgorithm)
+        alg_ctx = self.get_algorithm(emu, hAlgorithm)
         if not alg_ctx:
             return ddk.STATUS_INVALID_HANDLE
         cbSecret &= 0xFFFFFFFF
@@ -233,8 +232,9 @@ class Bcrypt(api.ApiHandler):
 
         secret = self.mem_read(pbSecret, cbSecret) if cbSecret else b""
         ctx.args["pbSecret"].display = secret.hex()
-        hnd = alg_ctx.import_key(blob=secret, blob_len=cbSecret, flags=dwFlags)
-        alg_ctx.get_key(hnd).chaining_mode = alg_ctx.chaining_mode
+        key = CryptKey(alg_ctx, None, secret, cbSecret, None, None, dwFlags)
+        key.chaining_mode = alg_ctx.chaining_mode
+        hnd = alg_ctx.add_key(key)
         self.write_ptr(phKey, hnd)
         ctx.args["phKey"].display = hex(hnd)
         return ddk.STATUS_SUCCESS
@@ -279,18 +279,26 @@ class Bcrypt(api.ApiHandler):
         if pcbResult:
             self.write_dword(pcbResult, size)
 
+    def get_algorithm(self, emu, hAlgorithm) -> CryptContext | None:
+        """
+        Get the context of an algorithm handle, or None for another handle.
+
+        The provider handles of CryptAcquireContext are in the same table. The type of their context is a number.
+        """
+        alg_ctx: CryptContext | None = emu.get_crypt_manager().get_context(hAlgorithm)
+        return alg_ctx if alg_ctx and isinstance(alg_ctx.ptype, str) else None
+
     def get_object(self, emu, hObject) -> tuple[CryptContext, CryptKey | None] | None:
         """
         Get the algorithm context and the key of an algorithm or key handle. The key of an algorithm handle is None.
 
         Return None if the handle does not refer to an algorithm or a key.
         """
-        obj = emu.get_crypt_manager().handles.get(hObject, CryptContext, CryptKey)
-        if obj is None:
-            return None
-        if isinstance(obj, CryptKey):
-            return obj.context, obj
-        return obj, None
+        key = emu.get_crypt_manager().get_key(hObject)
+        if key:
+            return key.context, key
+        alg_ctx = self.get_algorithm(emu, hObject)
+        return (alg_ctx, None) if alg_ctx else None
 
     def read_auth_info(self, addr):
         """
@@ -416,7 +424,7 @@ class Bcrypt(api.ApiHandler):
         """
         hAlgorithm, phHash, pbHashObject, cbHashObject, pbSecret, cbSecret, dwFlags = argv
 
-        alg_ctx = emu.get_crypt_manager().get_context(hAlgorithm)
+        alg_ctx = self.get_algorithm(emu, hAlgorithm)
         if not alg_ctx:
             return ddk.STATUS_INVALID_HANDLE
         if not phHash:
@@ -499,7 +507,7 @@ class Bcrypt(api.ApiHandler):
         """
         hAlgorithm, pbSecret, cbSecret, pbInput, cbInput, pbOutput, cbOutput = argv
 
-        alg_ctx = emu.get_crypt_manager().get_context(hAlgorithm)
+        alg_ctx = self.get_algorithm(emu, hAlgorithm)
         if not alg_ctx:
             return ddk.STATUS_INVALID_HANDLE
         hasher = self.new_hasher(alg_ctx, pbSecret, cbSecret)
@@ -544,7 +552,7 @@ class Bcrypt(api.ApiHandler):
         if dwFlags & BCRYPT_USE_SYSTEM_PREFERRED_RNG:
             if hAlgorithm:
                 return ddk.STATUS_INVALID_PARAMETER
-        elif not emu.get_crypt_manager().get_context(hAlgorithm):
+        elif not self.get_algorithm(emu, hAlgorithm):
             return ddk.STATUS_INVALID_HANDLE
         cbBuffer &= 0xFFFFFFFF
         if not cbBuffer:
