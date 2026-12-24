@@ -329,12 +329,13 @@ class Shell32(api.ApiHandler):
 
         ptrsize = emu.get_ptr_size()
 
-        split = split_command_line(cl)
+        # For an empty command line, the only argument is the path of the program.
+        split = split_command_line(cl) if cl else [emu.get_current_process().path]
         nargs = len(split)
 
         # Get the total size we need
         size = (len(split) + 1) * ptrsize
-        size += (len(cl) * cw) + (len(split) * cw)
+        size += sum(len(arg) + 1 for arg in split) * cw
 
         # Allocate the array
         buf = self.heap_alloc(size, heap="CommandLineToArgv")
