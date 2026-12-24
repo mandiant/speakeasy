@@ -318,8 +318,7 @@ class Kernel32(ExceptionApis, api.ApiHandler):
 
     def get_system_time_struct(self, quad):
         st = self.k32types.SYSTEMTIME(self.emu.get_ptr_size())
-        dt = winemu.get_datetime_from_filetime(quad)
-        st.wYear = dt.year
+        st.wYear, dt = winemu.get_year_and_datetime(quad)
         st.wMonth = dt.month
         st.wDayOfWeek = dt.isoweekday() % 7
         st.wDay = dt.day
@@ -1959,13 +1958,8 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         ft = self.mem_cast(ft, lpFileTime)
 
         quad = (ft.dwHighDateTime << 32) | ft.dwLowDateTime
-        try:
-            st = self.get_system_time_struct(quad)
-        except OverflowError:
-            st = None
-
-        if st is not None and lpSystemTime:
-            self.mem_write(lpSystemTime, st.get_bytes())
+        if lpSystemTime:
+            self.mem_write(lpSystemTime, self.get_system_time_struct(quad).get_bytes())
 
         return True
 

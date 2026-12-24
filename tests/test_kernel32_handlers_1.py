@@ -1123,6 +1123,7 @@ def test_system_time_to_tz_specific_local_time_applies_the_bias(
         (Y2K_FILETIME + 9_999_999, (2000, 1, 6, 1, 0, 0, 0, 999)),
         (Y2K_FILETIME + 599_999_999, (2000, 1, 6, 1, 0, 0, 59, 999)),
         (0, (1601, 1, 1, 1, 0, 0, 0, 0)),
+        (0x7FFFFFFFFFFFFFFF, (30828, 9, 4, 14, 2, 48, 5, 477)),
     ],
 )
 def test_file_time_to_system_time_counts_weekdays_from_sunday(

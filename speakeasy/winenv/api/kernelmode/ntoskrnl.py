@@ -1,6 +1,5 @@
 # Copyright (C) 2020 FireEye, Inc. All Rights Reserved.
 
-import datetime
 import io
 import logging
 import ntpath
@@ -11,6 +10,7 @@ from typing import TYPE_CHECKING
 import lznt1
 import pefile
 
+import speakeasy.windows.common as winemu
 import speakeasy.winenv.arch as _arch
 import speakeasy.winenv.defs.nt.ntoskrnl as ntos
 import speakeasy.winenv.defs.registry.reg as regdefs
@@ -2033,13 +2033,8 @@ class Ntoskrnl(api.ApiHandler):
         Time, TimeFields = argv
 
         quad = int.from_bytes(self.mem_read(Time, 8), "little")
-        try:
-            dt = datetime.datetime(1601, 1, 1) + datetime.timedelta(microseconds=quad // 10)
-        except OverflowError:
-            # datetime cannot hold a time after the year 9999
-            return
         tf = ntos.TIME_FIELDS(emu.get_ptr_size())
-        tf.Year = dt.year
+        tf.Year, dt = winemu.get_year_and_datetime(quad)
         tf.Month = dt.month
         tf.Day = dt.day
         tf.Hour = dt.hour
