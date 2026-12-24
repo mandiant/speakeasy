@@ -37,6 +37,7 @@ CASES = {
     "int 4": (b"\xcd\x04", STATUS_INTEGER_OVERFLOW, 2, 0),
     "int 0x80": (b"\xcd\x80", STATUS_ACCESS_VIOLATION, 0, 2),
     "int 1": (b"\xcd\x01", STATUS_ACCESS_VIOLATION, 0, 2),
+    "int 6": (b"\xcd\x06", STATUS_ACCESS_VIOLATION, 0, 2),
     "icebp": (b"\xf1", STATUS_SINGLE_STEP, 1, 0),
     "ud2": (b"\x0f\x0b", STATUS_ILLEGAL_INSTRUCTION, 0, 2),
     "hlt": (b"\xf4", STATUS_PRIVILEGED_INSTRUCTION, 0, 1),
@@ -229,6 +230,23 @@ def test_division_helper_in_a_system_thread_reports_a_divide_error(config, load_
         assert (thread_run.error.type, thread_run.error.interrupt_num) == ("unhandled_interrupt", 0)
 
 
+def test_fault_in_a_system_thread_reports_the_invalid_read(config, load_test_bin):
+    """A system thread has no TEB, so it has no chain of exception registrations."""
+    with Speakeasy(config=config) as se:
+        se.load_module(data=load_test_bin("wdm_test_x86.sys.xz"))
+        code = se.mem_alloc(0x1000)
+        routine, handle = code + 0x400, code + 0x800
+        se.mem_write(routine, b"\xa1\x08\x00\x00\x00\xc2\x04\x00")  # mov eax, [8]; ret 4
+        create = guest_call(4, get_api(se, "ntoskrnl", "PsCreateSystemThread"), handle, 0, 0, 0, 0, routine, 0)
+        se.mem_write(code, create + RETURN_42)
+
+        se.call(code)
+
+        thread_run = se.get_report().runs[-1]
+        assert thread_run.error is not None
+        assert (thread_run.error.type, thread_run.error.address) == ("invalid_read", 8)
+
+
 def test_unhandled_int3_at_the_start_of_a_region(config):
     """Nothing is mapped before the region, so the emulator cannot read two bytes before pc."""
     config["exceptions"]["dispatch"] = False
@@ -356,6 +374,12 @@ def test_guard_page_raises_once_on_execute(config):
     assert run.return_value == 42
     assert record == (STATUS_GUARD_PAGE_VIOLATION, page, 8, page)
     assert [e.exception_code for e in run.events if e.event == "exception"] == [0x80000001]
+
+
+def test_no_access_page_raises_on_execute(config):
+    run, page, record = run_with_page(config, PAGE_NOACCESS, b"\xff\xd0")  # call rax
+    assert run.error is not None and run.error.type == "invalid_protect_fetch"
+    assert record == (STATUS_ACCESS_VIOLATION, page, 8, page)
 
 
 def test_guard_page_raises_on_execute_of_code_that_ran(config):

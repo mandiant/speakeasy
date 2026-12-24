@@ -1,8 +1,12 @@
 # Copyright (C) 2020 FireEye, Inc. All Rights Reserved.
 
 import copy
+import struct
 
 import pytest
+
+from speakeasy import Speakeasy
+from tests.guest_harness import get_api, guest_call
 
 DISPATCH_SCRIPT = [
     "Hello emulator\n",
@@ -135,3 +139,38 @@ def test_an_exception_that_an_api_raises_has_the_pos_of_the_api_call(config, loa
     # finds no call site for a jmp at the end of a function.
     assert instructions.count(None) == (1 if arch == "x64" and not accesses else 0)
     assert all(instruction.startswith(("call", "jmp")) for instruction in instructions if instruction is not None)
+
+
+def test_fault_in_finally_continues_the_unwind_in_progress(config):
+    """
+    The fault of the __finally block replaces the first exception, and the __finally block runs once.
+
+    The function is __try { __try { fault } __finally { count++; fault } } __except (1) { return 42; }
+    """
+    with Speakeasy(config=config) as se:
+        code = se.load_shellcode(data=b"\xc3" * 0x1000, arch="amd64")
+        function, finally_block, except_block, handler, unwind_info, table, count = range(0x200, 0x900, 0x100)
+        fault = b"\x31\xc0\x8b\x00"  # xor eax, eax; mov eax, [rax]
+        leave = b"\x48\x83\xc4\x28\xc3"  # add rsp, 0x28; ret
+        se.mem_write(code + function, b"\x48\x83\xec\x28" + fault + b"\x90" + leave)
+        se.mem_write(code + finally_block, b"\xff\x05" + struct.pack("<i", count - finally_block - 6) + fault + b"\xc3")
+        se.mem_write(code + except_block, b"\xb8\x2a\x00\x00\x00" + leave)
+        c_specific_handler = get_api(se, "ntdll", "__C_specific_handler")
+        se.mem_write(code + handler, b"\x48\xb8" + struct.pack("<Q", c_specific_handler) + b"\xff\xe0")
+        # version 1 with exception and unwind handlers, a prologue of 4 bytes that allocates 0x28 bytes, two scopes
+        body = (function + 4, function + 9)
+        info = struct.pack("<8B", 0x19, 4, 1, 0, 4, 0x42, 0, 0) + struct.pack("<II", handler, 2)
+        info += struct.pack("<8I", *body, finally_block, 0, *body, 1, except_block)
+        se.mem_write(code + unwind_info, info)
+        se.mem_write(code + table, struct.pack("<III", function, function + 14, unwind_info))
+        se.mem_write(code + count, bytes(4))
+        add_table = guest_call(8, get_api(se, "kernel32", "RtlAddFunctionTable"), code + table, 1, code)
+        se.mem_write(code, add_table + guest_call(8, code + function) + b"\xc3")
+
+        se.run_shellcode(code)
+
+        run = se.get_report().runs[0]
+        assert run.error is None
+        assert run.return_value == 42
+        assert struct.unpack("<I", se.mem_read(code + count, 4)) == (1,)
+        assert [e.exception_code for e in run.events if e.event == "exception"] == [0xC0000005] * 2

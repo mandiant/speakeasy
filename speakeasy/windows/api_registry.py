@@ -34,7 +34,7 @@ def module_name(value: str) -> str:
 
 
 def symbol_ref(value: str | int) -> str | int:
-    if isinstance(value, str) and value.startswith("ordinal_") and value[8:].isdigit():
+    if isinstance(value, str) and value.startswith("ordinal_") and value[8:].isdecimal():
         return int(value[8:])
     return value
 

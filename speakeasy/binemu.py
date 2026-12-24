@@ -1211,9 +1211,12 @@ class BinaryEmulator(MemoryManager, ABC):
     def _hook_in_dispatch(self, uc_engine, port, size, user_data):
         # Unicorn uses the value of the first IN hook and does not call the others, so one
         # engine hook calls the first IN hook that is enabled and covers the address.
-        for hook in self.hooks.get(common.HOOK_INSN, []):
-            if hook.enabled and UC_X86_INS_IN in hook.insns and hook.covers_pc():
-                return hook.cb(hook.emu, port, size)
+        try:
+            for hook in self.hooks.get(common.HOOK_INSN, []):
+                if hook.enabled and UC_X86_INS_IN in hook.insns and hook.covers_pc():
+                    return hook.cb(hook.emu, port, size)
+        except Exception as e:
+            self._end_run_on_hook_error("Exception in the callback of an IN hook", e)
         return 0
 
     def add_invalid_instruction_hook(self, cb: InvalidInstructionHookCallback) -> common.InvalidInstructionHook:

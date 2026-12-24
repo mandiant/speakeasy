@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ntpath
-import os
 from collections.abc import Iterable, Mapping
 from types import MappingProxyType, ModuleType
 from typing import TYPE_CHECKING, Any, cast
@@ -209,11 +208,7 @@ class Driver(KernelObject):
             drvobj.DriverInit = pe.base + pe.ep
 
             if not name:
-                drvname = os.path.splitext(pe.path)[0]
-                drvname = os.path.basename(drvname)
-                self.name = rf"\Driver\{drvname}"
-                us = (f"\\Driver\\{drvname}\x00").encode("utf-16le")
-                name = self.name
+                name = "\\Driver\\" + ntpath.splitext(ntpath.basename(pe.path))[0]
 
         if name:
             us = name.encode("utf-16le")

@@ -117,7 +117,6 @@ class SessionManager:
     def __init__(self, config, allocator: HandleAllocator):
         super().__init__()
         self.handles: HandleTable = HandleTable(allocator, release=lambda obj: None)
-        self.sessions: dict[int, Session] = {}
         self.window_classes: dict[int | str, WindowClass] = {}
         self.windows: dict[int | str, Window] = {}
         self.curr_session: Session | None = None

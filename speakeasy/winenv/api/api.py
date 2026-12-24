@@ -267,7 +267,7 @@ class ApiHandler:
     def get_func_handler(self, exp_name):
         if exp_name.startswith("ordinal_"):
             ord_num = exp_name.split("_")
-            if len(ord_num) == 2 and ord_num[1].isdigit():
+            if len(ord_num) == 2 and ord_num[1].isdecimal():
                 ord_num = int(ord_num[1])
                 handler = self.funcs.get(ord_num)
                 if handler:

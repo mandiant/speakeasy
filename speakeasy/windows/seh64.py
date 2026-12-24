@@ -70,18 +70,26 @@ def find_function(emu, pc: int) -> unwind.RuntimeFunction | None:
     return None
 
 
-def walk_frames(emu, ctx, handler_type: int) -> Iterator[tuple[Any, unwind.RuntimeFunction, unwind.FrameInfo]]:
+def walk_frames(emu, ctx, handler_type: int) -> Iterator[tuple[Any, unwind.RuntimeFunction, unwind.FrameInfo, int]]:
     """
-    Unwind ctx in place, yielding (frame context, function, frame info) for each frame with unwind data.
+    Unwind ctx in place, yielding (frame context, function, frame info, scope index) for each frame with unwind data.
 
     At the return address of a guest callback, the walk restores the guest state that the guest callback
     interrupted. So a walk from a handler continues into the frames that raised the exception, as a walk
     through KiUserExceptionDispatcher does on Windows.
+
+    If the guest callback belongs to an unwind, the walk continues at the frame that the unwind was at (a collided
+    unwind). The scope index is the first scope of that frame that the unwind did not leave. It is 0 for other frames.
     """
+    scope_index = 0
     for _ in range(seh.MAX_FRAMES):
         pc = ctx.Rip
         if pc == winemu.GUEST_CALLBACK_RETURN_ADDR:
-            guest_callbacks.unwind_frame(emu, ctx)
+            address = guest_callbacks.unwind_frame(emu, ctx)
+            if address:
+                dc = _read_dispatcher_context(emu, address)
+                ctx.cast(emu.mem_read(dc.ContextRecord, ctx.sizeof()))
+                scope_index = dc.ScopeIndex
             continue
         if not pc or winemu.EMU_RESERVED <= pc < winemu.EMU_RESERVED_END or pc == emu.thread_return_addr:
             return
@@ -94,10 +102,15 @@ def walk_frames(emu, ctx, handler_type: int) -> Iterator[tuple[Any, unwind.Runti
             info = unwind.virtual_unwind(emu.mem_read, fn, pc, ctx, handler_type)
         except (uc.UcError, unwind.UnwindError):
             return  # a corrupt stack or unwind data ends the walk
-        yield frame_ctx, fn, info
+        yield frame_ctx, fn, info, scope_index
+        scope_index = 0
 
 
-def _dispatcher_context(fn, frame_ctx, info, context: int, target_ip: int = 0) -> bytes:
+def _read_dispatcher_context(emu, address: int) -> DispatcherContext:
+    return DispatcherContext._make(DISPATCHER_CONTEXT.unpack(emu.mem_read(address, DISPATCHER_CONTEXT.size)))
+
+
+def _dispatcher_context(fn, frame_ctx, info, scope_index: int, context: int, target_ip: int = 0) -> bytes:
     dc = DispatcherContext(
         ControlPc=frame_ctx.Rip,
         ImageBase=fn.image_base,
@@ -108,7 +121,7 @@ def _dispatcher_context(fn, frame_ctx, info, context: int, target_ip: int = 0) -
         LanguageHandler=info.handler,
         HandlerData=info.handler_data,
         HistoryTable=0,
-        ScopeIndex=0,
+        ScopeIndex=scope_index,
         Fill0=0,
     )
     return DISPATCHER_CONTEXT.pack(*dc)
@@ -144,16 +157,16 @@ def dispatch_exception(emu, record: int, context: int) -> GeneratorHandler:
     ctx = read_context(emu, context)
     unwound = guest_callbacks.alloca(emu, ctx.get_bytes())
     dispatcher_context = guest_callbacks.alloca(emu, bytes(DISPATCHER_CONTEXT.size))
-    for frame_ctx, fn, info in walk_frames(emu, ctx, unwind.UNW_FLAG_EHANDLER):
+    for frame_ctx, fn, info, scope_index in walk_frames(emu, ctx, unwind.UNW_FLAG_EHANDLER):
         if not info.handler:
             continue
         emu.mem_write(unwound, ctx.get_bytes())
-        emu.mem_write(dispatcher_context, _dispatcher_context(fn, frame_ctx, info, unwound))
+        emu.mem_write(dispatcher_context, _dispatcher_context(fn, frame_ctx, info, scope_index, unwound))
         exception.offer(info.handler)
         disposition = yield GuestCall(info.handler, (record, info.establisher_frame, context, dispatcher_context))
         if disposition == windefs.ExceptionContinueExecution:
             return exception.resume()
-        # Other dispositions, also ExceptionNestedException and ExceptionCollidedUnwind, continue the search
+        # Other dispositions, also ExceptionNestedException, continue the search
     return (yield from exception.unhandled())
 
 
@@ -171,15 +184,16 @@ def unwind_to(emu, ctx, target_frame: int, target_ip: int, record: int, return_v
     record = guest_callbacks.alloca(emu, fields.get_bytes())
     unwound = guest_callbacks.alloca(emu, ctx.get_bytes())
     dispatcher_context = guest_callbacks.alloca(emu, bytes(DISPATCHER_CONTEXT.size))
+    guest_callbacks.current(emu).dispatcher_context = dispatcher_context
 
-    for frame_ctx, fn, info in walk_frames(emu, ctx, unwind.UNW_FLAG_UHANDLER):
+    for frame_ctx, fn, info, scope_index in walk_frames(emu, ctx, unwind.UNW_FLAG_UHANDLER):
         is_target = info.establisher_frame == target_frame
         if info.handler:
             if is_target:
                 fields.ExceptionFlags |= EXCEPTION_TARGET_UNWIND
                 emu.mem_write(record, fields.get_bytes())
             emu.mem_write(unwound, frame_ctx.get_bytes())
-            emu.mem_write(dispatcher_context, _dispatcher_context(fn, frame_ctx, info, unwound, target_ip))
+            emu.mem_write(dispatcher_context, _dispatcher_context(fn, frame_ctx, info, scope_index, unwound, target_ip))
             yield GuestCall(info.handler, (record, info.establisher_frame, unwound, dispatcher_context))
         if is_target:
             frame_ctx.Rip, frame_ctx.Rax = target_ip, return_value
@@ -193,7 +207,7 @@ def c_specific_handler(
     """__C_specific_handler: the language handler for MSVC __try/__except/__finally."""
     caller = guest_callbacks.caller_context(emu)  # where an unwind starts; read before the first guest call
     code, flags = struct.unpack("<II", emu.mem_read(record, 8))
-    dc = DispatcherContext._make(DISPATCHER_CONTEXT.unpack(emu.mem_read(dispatcher_context, DISPATCHER_CONTEXT.size)))
+    dc = _read_dispatcher_context(emu, dispatcher_context)
     image_base = dc.ImageBase
     count = struct.unpack("<I", emu.mem_read(dc.HandlerData, 4))[0]
     # SCOPE_TABLE records: BeginAddress, EndAddress, HandlerAddress (filter or __finally), JumpTarget

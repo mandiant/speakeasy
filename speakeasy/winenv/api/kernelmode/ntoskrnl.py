@@ -1587,11 +1587,17 @@ class Ntoskrnl(api.ApiHandler):
             PRKPROCESS PROCESS,
             PRKAPC_STATE ApcState
         );
+
+        The handler writes only the Process field of the KAPC_STATE. The current process stays if PROCESS is not the
+        address of a process object.
         """
         PROCESS, ApcState = argv
 
+        previous = emu.get_current_process()
+        self.write_ptr(ApcState + self.get_apc_state_process_offset(), previous.address if previous else 0)
         proc = self.get_object_from_addr(PROCESS)
-        emu.set_current_process(proc)
+        if isinstance(proc, objman.Process):
+            emu.set_current_process(proc)
 
     @apihook("KeUnstackDetachProcess", argc=1)
     def KeUnstackDetachProcess(self, emu: "WindowsEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -1599,11 +1605,17 @@ class Ntoskrnl(api.ApiHandler):
         VOID KeUnstackDetachProcess(
             PRKAPC_STATE ApcState
         );
-
-        Speakeasy does not save the process that KeStackAttachProcess replaced, so the attached process stays current.
         """
-        # ApcState = argv[0]
-        return
+        (ApcState,) = argv
+
+        address = self.read_ptr(ApcState + self.get_apc_state_process_offset())
+        proc = self.get_object_from_addr(address) if address else None
+        if proc is None or isinstance(proc, objman.Process):
+            emu.set_current_process(proc)
+
+    def get_apc_state_process_offset(self) -> int:
+        """Get the offset of KAPC_STATE.Process, which follows an array of two LIST_ENTRY."""
+        return 4 * self.get_ptr_size()
 
     @apihook("ZwProtectVirtualMemory", argc=5)
     def ZwProtectVirtualMemory(self, emu: "WindowsEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):

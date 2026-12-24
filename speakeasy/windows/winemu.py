@@ -548,6 +548,8 @@ class WindowsEmulator(BinaryEmulator):
         self.rng: random.Random = random.Random(self.config.system.random_seed)
         self.start_time: int = winemu.get_filetime(parse_start_time(self.config.system.start_time))
         self._user_shared_data_bases: list[int] = []
+        # The addresses where Unicorn reads the kernel page of KUSER_SHARED_DATA, and the kernel address of the page.
+        self._user_shared_data_mirrors: dict[int, int] = {}
         self._io_manager: Any | None = None
 
     def _parse_config(self, config):
@@ -581,6 +583,7 @@ class WindowsEmulator(BinaryEmulator):
         )
         if self.emu_eng and not self.emu_eng.emu:
             self.emu_eng.init_engine(_arch.ARCH_X86, arch)
+            self.reset_cpu_context()
         self.disasm_eng = cs.Cs(cs.CS_ARCH_X86, cs.CS_MODE_64 if arch == _arch.ARCH_AMD64 else cs.CS_MODE_32)
         self.call_site_decoder = call_site.CallSiteDecoder(self.disasm_eng.mode)
         self.api = WindowsApi(self)
@@ -1081,7 +1084,9 @@ class WindowsEmulator(BinaryEmulator):
             self.set_current_process(run.process_context)
         if run.thread:
             self.set_current_thread(run.thread)
-        elif not self.is_kernel_mode:
+        elif self.is_kernel_mode:
+            self.set_current_thread(None)
+        else:
             thread = objman.Thread(self, stack_base=self.stack_base)
             self.get_object_manager("thread registration").add_object(thread)
             if self.curr_process:
@@ -1125,10 +1130,11 @@ class WindowsEmulator(BinaryEmulator):
 
         # On x64, Unicorn truncates the address of a guest memory access to 52 bits, so a read from the kernel
         # address goes to the truncated address. Map the page there too.
-        mirrors = {a & self._X64_EXEC_ADDR_MASK for a in aliases if a & self._X64_EXEC_ADDR_MASK != a}
+        truncated = {a & self._X64_EXEC_ADDR_MASK: a for a in aliases}
+        self._user_shared_data_mirrors = {mirror: a for mirror, a in truncated.items() if mirror != a}
 
         # The user mode address is the same on x86 and x64.
-        bases = [0x7FFE0000] + aliases + list(mirrors)
+        bases = [0x7FFE0000] + aliases + list(self._user_shared_data_mirrors)
 
         kuser_tag = "emu.struct.KUSER_SHARED_DATA"
 
@@ -1451,12 +1457,15 @@ class WindowsEmulator(BinaryEmulator):
         """
         Stop origin_run after Unicorn stopped with no native exit.
 
-        If a limit is reached, stop at the limit. Otherwise, end the run with an ``engine_stopped`` error, if the run is
-        not complete and no debugger is attached.
+        If a limit is reached, stop at the limit. If the exit event is set, ``_finish_current_run_execution`` ends the
+        run. Otherwise, end the run with an ``engine_stopped`` error, if the run is not complete and no debugger is
+        attached.
         """
         reached = limits.get_reached_limit()
         if reached is not None:
             self._stop_at_limit(reached, limits, origin_run, debugger)
+        elif self.exit_event is not None and self.exit_event.is_set():
+            return
         elif debugger is None and not self.is_run_complete:
             logger.error("0x%x: Emulation engine stopped", self.get_pc())
             origin_run.error = self.get_error_info(ErrorType.ENGINE_STOPPED, self.get_pc())
@@ -2666,7 +2675,7 @@ class WindowsEmulator(BinaryEmulator):
             target_module = self.get_mod_by_name(target_name)
             if target_module is None:
                 target_module = self.load_module_by_name(target_name)
-            ref = int(name[1:]) if name.startswith("#") and name[1:].isdigit() else name
+            ref = int(name[1:]) if name.startswith("#") and name[1:].isdecimal() else name
             return self.resolve_export(target_module, ref, _seen=seen, strict=True)
         if entry.export.kind == "data":
             self._initialize_api_data(entry)
@@ -2881,10 +2890,16 @@ class WindowsEmulator(BinaryEmulator):
             return False
 
     def _hook_invalid_instruction(self, emu):
+        pc = self.get_pc()
+        code_bytes = self.mem_read(pc, 1)
+        if code_bytes == b"\xcd" and not self.is_kernel_mode:
+            # Unicorn reports `int 6` as an invalid instruction, because both have the vector 6.
+            exception = cpu_exceptions.general_protection(pc)
+            self.raise_cpu_exception(exception, ErrorType.UNHANDLED_INTERRUPT, interrupt_num=6)
+            return False
         if not self.config.exceptions.dispatch:
             return False
-        pc = self.get_pc()
-        exception = cpu_exceptions.from_invalid_instruction(pc, self.mem_read(pc, 1))
+        exception = cpu_exceptions.from_invalid_instruction(pc, code_bytes)
         self.raise_cpu_exception(exception, self._get_invalid_instruction_error(pc))
         return False
 
@@ -3002,6 +3017,8 @@ class WindowsEmulator(BinaryEmulator):
         For an address in a module image outside the headers and the sections, get the full image and False.
         Return None if ``address`` is not mapped.
         """
+        page = address & ~(self.page_size - 1)
+        address += self._user_shared_data_mirrors.get(page, page) - page
         mm = self.get_address_map(address)
         if mm is None:
             return None
@@ -3831,7 +3848,10 @@ class WindowsEmulator(BinaryEmulator):
                 return self._handle_invalid_read(emu, address, size, value)
 
             if access == common.INVAL_PERM_MEM_EXEC:
-                if address & ~(self.page_size - 1) in self.guard_pages:
+                region = self.get_mem_region(address)
+                guarded = address & ~(self.page_size - 1) in self.guard_pages
+                no_access = region is not None and region[2] == common.PERM_MEM_NONE
+                if guarded or (no_access and not self.is_kernel_mode):
                     return self._raise_protection_fault(address, "fetch")
                 return self._handle_prot_fetch(emu, address, size, value)
             if access == common.INVAL_PERM_MEM_READ and not self.is_kernel_mode:
@@ -4456,13 +4476,7 @@ class WindowsEmulator(BinaryEmulator):
             ecx = self.reg_read(_arch.X86_REG_ECX)
             # __security_init_cookie raises FAST_FAIL_GS_COOKIE_INIT (6). Return to its caller.
             if ecx == 6:
-
-                def _tmp_hook(emu, addr, size):
-                    ret = self.pop_stack()
-                    self.set_pc(ret)
-                    hook.disable()
-
-                hook = self.add_code_hook(cb=_tmp_hook)
+                self.set_pc(self.pop_stack())
                 return True
 
         pc = cpu_exceptions.get_interrupt_instruction(intnum, pc, code_bytes)

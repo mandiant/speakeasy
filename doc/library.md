@@ -65,6 +65,8 @@ The emulator calls each hook callback with the emulator as the first argument. Y
 
 The emulator calls a SYSCALL hook for SYSCALL and SYSENTER. For an IN instruction, the emulator calls only the first IN hook that is enabled and covers the address. When `exceptions.dispatch` is set, the user mode emulator adds its own IN hook at the start of the first run. That hook raises a privileged instruction exception, as Windows does. If you add an IN hook before the run, your hook comes first, so the exception does not occur.
 
+If the callback of a code, memory, interrupt or instruction hook raises an exception, the emulation ends. The run has an `internal_error` with the message and the traceback of the exception.
+
 This code hook runs one time, then removes itself:
 
 ```python

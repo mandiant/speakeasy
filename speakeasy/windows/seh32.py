@@ -81,18 +81,21 @@ UNWIND_PROTECTOR = "RtlpUnwindProtector"
 
 
 def _u32(emu, address: int) -> int:
-    value: int = struct.unpack("<I", emu.mem_read(address, 4))[0]
+    value: int = struct.unpack("<I", emu.mem_read(address & 0xFFFFFFFF, 4))[0]
     return value
 
 
 def _write_u32(emu, address: int, value: int) -> None:
-    emu.mem_write(address, struct.pack("<I", value & 0xFFFFFFFF))
+    emu.mem_write(address & 0xFFFFFFFF, struct.pack("<I", value & 0xFFFFFFFF))
 
 
 def exception_list(emu) -> int:
-    """The head of the thread's registration chain, at fs:[0]."""
+    """The head of the thread's registration chain, at fs:[0], or 0 for a thread without a TEB, as in kernel mode."""
     thread = emu.get_current_thread()
-    return thread.get_teb().read_back().object.NtTib.ExceptionList if thread else 0
+    if thread is None or thread.teb is None:
+        return 0
+    head: int = thread.get_teb().read_back().object.NtTib.ExceptionList
+    return head
 
 
 def registrations(emu) -> Iterator[tuple[int, int, int]]:
@@ -229,7 +232,7 @@ class MsvcFrame:
 
     def scope(self, level: int) -> tuple[int, int, int]:
         """The enclosing level, filter (0 for a __finally) and handler of a scope."""
-        return struct.unpack("<III", self.emu.mem_read(self.scope_table + 12 * level, 12))
+        return struct.unpack("<III", self.emu.mem_read((self.scope_table + 12 * level) & 0xFFFFFFFF, 12))
 
     def call(self, function: int) -> GuestCall:
         """A call of a filter or __finally block, which runs with the frame's ebp."""

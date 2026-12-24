@@ -123,6 +123,17 @@ def test_exit_event_stops_an_api_loop_as_a_timeout(config, load_test_bin):
         se.shutdown()
 
 
+def test_exit_event_stops_a_native_loop_as_a_timeout(config):
+    exit_event = threading.Event()
+    with Speakeasy(config=config, exit_event=exit_event) as se:
+        shellcode = se.load_shellcode(data=b"\xeb\xfe", arch="x86")
+        se.add_code_hook(lambda emu, address, size: exit_event.set())
+        se.run_shellcode(shellcode)
+        (run,) = se.get_report().runs
+        assert run.error is not None
+        assert run.error.type == "per_run_time_limit"
+
+
 def test_engine_timeout_stops_a_native_loop():
     eng = EmuEngine()
     eng.init_engine(arch.ARCH_X86, arch.BITS_32)
