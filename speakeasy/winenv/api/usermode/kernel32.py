@@ -5322,10 +5322,8 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         """
         Destination, ExChange, Comperand = argv
 
-        dest_bytes = self.mem_read(Destination, 4)
-        dest = int.from_bytes(dest_bytes, "little")
-
-        if dest == Comperand:
+        dest = self.read_dword(Destination)
+        if dest == Comperand & 0xFFFFFFFF:
             self.write_dword(Destination, ExChange)
 
         return dest
@@ -5339,13 +5337,8 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         );
         """
         Target, Value = argv
-        tgt = self.mem_read(Target, 4)
-        tgt = int.from_bytes(tgt, "little")
-
-        val = (Value).to_bytes(4, byteorder="little")
-
-        self.mem_write(Target, val)
-
+        tgt = self.read_dword(Target)
+        self.write_dword(Target, Value)
         return tgt
 
     @apihook("CreateNamedPipe", argc=8)
