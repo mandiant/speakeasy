@@ -449,19 +449,14 @@ class Wininet(api.ApiHandler):
         if not wini:
             emu.set_last_error(windefs.ERROR_INVALID_HANDLE)
             return 0
-        crack = urlparse(url)
-        scheme = crack.scheme.lower()
+        parts = inetdefs.split_url(url)
+        scheme = (parts["Scheme"] or "").lower()
         default_port = DEFAULT_PORTS.get(scheme)
-        server = crack.netloc.rpartition("@")[2]
+        server = parts["HostName"]
         if default_port is None or not server:
             emu.set_last_error(ERROR_INTERNET_UNRECOGNIZED_SCHEME)
             return 0
-        try:
-            explicit_port = crack.port
-        except ValueError:
-            explicit_port = None
-        port = explicit_port or default_port
-        if explicit_port:
-            server = server.rpartition(":")[0]
-        req = self.netman.open_url(wini, url, server, port, headers, dwFlags, dwContext, secure=scheme == "https")
+        port = inetdefs.get_url_port(parts["Port"]) or default_port
+        objname = parts["UrlPath"] + parts["ExtraInfo"]
+        req = self.netman.open_url(wini, objname, server, port, headers, dwFlags, dwContext, secure=scheme == "https")
         return req.get_handle()

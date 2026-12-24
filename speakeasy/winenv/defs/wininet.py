@@ -1,6 +1,7 @@
 # Copyright (C) 2020 FireEye, Inc. All Rights Reserved.
 
 import ctypes as ct
+import re
 from typing import Annotated
 from urllib.parse import urlsplit
 
@@ -44,6 +45,22 @@ SECURITY_FLAG_SECURE = 1
 ERROR_HTTP_HEADER_NOT_FOUND = 12150
 ERROR_HTTP_INVALID_QUERY_REQUEST = 12154
 
+URL_PATTERN = re.compile(
+    r"""
+    \s*
+    (?:(?P<Scheme>[A-Za-z][A-Za-z0-9+.-]+):)?
+    (?://
+        (?:(?P<UserName>[^/?#:]*)(?::(?P<Password>[^/?#]*))?@)?
+        (?P<HostName>\[[^/?#\]]*\]|[^/?#:]*)
+        (?::(?P<Port>[^/?#]*))?
+        (?=[/?#]|\Z)
+    )?
+    (?P<UrlPath>[^?#]*)
+    (?P<ExtraInfo>.*)
+    """,
+    re.VERBOSE | re.DOTALL,
+)
+
 HEADER_NAMES = {WINHTTP_QUERY.WINHTTP_QUERY_CONTENT_LENGTH: "Content-Length"}
 
 
@@ -80,6 +97,25 @@ def get_header_text(header_id, lines):
         key, _, value = line.partition(":")
         if key.lower() == name:
             return value.strip()
+    return None
+
+
+def split_url(url: str) -> re.Match[str]:
+    """
+    Split a URL into the groups of ``URL_PATTERN``, which have the names of the ``URL_COMPONENTS`` parts.
+
+    Each text matches. A scheme has two characters or more, because one letter is the drive of a path. White space
+    at the start and the end of the URL is not in a group.
+    """
+    match = URL_PATTERN.match(url.rstrip())
+    assert match is not None
+    return match
+
+
+def get_url_port(port: str | None) -> int | None:
+    """Get the number of the ``Port`` group of a URL, or None if the URL has no valid port."""
+    if port and re.fullmatch("0*[0-9]{1,5}", port) and int(port[-5:]) <= 0xFFFF:
+        return int(port[-5:])
     return None
 
 

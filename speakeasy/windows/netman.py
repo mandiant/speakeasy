@@ -7,7 +7,6 @@ import os
 from io import BytesIO
 from socket import inet_aton
 from typing import TYPE_CHECKING, TypeVar
-from urllib.parse import ParseResult, urlparse
 
 from speakeasy.errors import NetworkEmuError
 from speakeasy.profiler_events import NetTrafficProtocol, NetTrafficType
@@ -116,7 +115,7 @@ class WininetRequest(WininetComponent):
         else:
             self.verb = verb.lower()
 
-        self.objname: ParseResult = urlparse(objname or "")
+        self.path: str = (objname or "").partition("#")[0].partition("?")[0]
 
         self.session: WininetSession = session
 
@@ -144,7 +143,7 @@ class WininetRequest(WininetComponent):
 
     def format_http_request(self, headers=None):
         request_string = ""
-        action = f"{self.verb.upper()} {self.objname.path} {self.ver.upper()}\n"
+        action = f"{self.verb.upper()} {self.path} {self.ver.upper()}\n"
 
         request_string += action
         if headers:
@@ -210,7 +209,7 @@ class WininetRequest(WininetComponent):
                         mode = file.mode
                         if mode == "by_ext":
                             ext = getattr(file, "ext", "") or ""
-                            fn, obj_ext = os.path.splitext(self.objname.path)
+                            fn, obj_ext = os.path.splitext(self.path)
 
                             if ext.lower().strip(".") == obj_ext.lower().strip("."):
                                 path = getattr(file, "path", None)
@@ -421,11 +420,11 @@ class NetworkManager:
         req_str = req.format_http_request(headers=headers)
         self.record_http_request(srv, req.get_port(), headers=req_str, body=body, secure=req.is_secure())
 
-    def open_url(self, inst, url, server, port, headers, flags, ctx, secure=False):
-        """Open a session and a GET request for a URL, and return the request."""
+    def open_url(self, inst, objname, server, port, headers, flags, ctx, secure=False):
+        """Open a session and a GET request for an object name, and return the request."""
         self.record_http_request(server, port, headers=headers, secure=secure)
         sess = inst.new_session(server, port, "", "", "", flags, ctx)
-        return sess.new_request("GET", url, None, None, None, flags, ctx)
+        return sess.new_request("GET", objname, None, None, None, flags, ctx)
 
     def close_socket(self, fd) -> bool:
         """Close a socket handle. Return False if the socket handle is not open."""
