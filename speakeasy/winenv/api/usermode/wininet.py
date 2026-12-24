@@ -14,8 +14,6 @@ from .. import api
 if TYPE_CHECKING:
     from speakeasy.windows.win32 import Win32Emulator
 
-ERROR_INTERNET_UNRECOGNIZED_SCHEME = 12006
-
 
 def crack_url(
     handler: api.ApiHandler, url: str, address: int, components: int, char_width: int, *, is_winhttp: bool
@@ -24,18 +22,23 @@ def crack_url(
     Split the URL at ``address`` into the ``URL_COMPONENTS`` at ``components``.
 
     The function copies a part to the buffer of the caller, or writes a pointer into the URL if the caller gives no
-    buffer. If the caller does not ask for the extra info, WinINet adds it to the path, and WinHTTP does not.
+    buffer. If the caller does not ask for the extra info, WinINet adds it to the path, and WinHTTP does not. WinHTTP
+    accepts only http and https.
     """
     emu = handler.emu
     parts = inetdefs.split_url(url)
     comp = handler.mem_cast(inetdefs.URL_COMPONENTS(emu.get_ptr_size()), components)
 
     scheme = (parts["Scheme"] or "").lower()
-    if scheme == "https":
-        comp.nScheme = inetdefs.INTERNET_SCHEME_HTTPS
-    elif scheme == "http":
-        comp.nScheme = inetdefs.INTERNET_SCHEME_HTTP
+    if not scheme or (is_winhttp and scheme not in inetdefs.WINHTTP_SCHEMES):
+        emu.set_last_error(inetdefs.ERROR_INTERNET_UNRECOGNIZED_SCHEME)
+        return False
+    schemes = inetdefs.WINHTTP_SCHEMES if is_winhttp else inetdefs.INTERNET_SCHEMES
+    comp.nScheme = schemes.get(scheme, inetdefs.INTERNET_SCHEME_UNKNOWN)
     port = inetdefs.get_url_port(parts["Port"])
+    if parts["Port"] and port is None:
+        emu.set_last_error(inetdefs.ERROR_INTERNET_INVALID_URL)
+        return False
     comp.nPort = inetdefs.DEFAULT_PORTS.get(scheme, 0) if port is None else port
 
     is_path_with_extra_info = not is_winhttp and not comp.dwExtraInfoLength
@@ -464,9 +467,12 @@ class Wininet(api.ApiHandler):
         default_port = inetdefs.DEFAULT_PORTS.get(scheme)
         server = parts["HostName"]
         if default_port is None or not server:
-            emu.set_last_error(ERROR_INTERNET_UNRECOGNIZED_SCHEME)
+            emu.set_last_error(inetdefs.ERROR_INTERNET_UNRECOGNIZED_SCHEME)
             return 0
-        port = inetdefs.get_url_port(parts["Port"]) or default_port
+        port = inetdefs.get_url_port(parts["Port"]) if parts["Port"] else default_port
+        if port is None:
+            emu.set_last_error(inetdefs.ERROR_INTERNET_INVALID_URL)
+            return 0
         objname = parts["UrlPath"] + parts["ExtraInfo"]
         req = self.netman.open_url(wini, objname, server, port, headers, dwFlags, dwContext, secure=scheme == "https")
         return req.get_handle()
