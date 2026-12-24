@@ -22,6 +22,7 @@ from speakeasy.cli_config import (
     get_active_config,
     get_config_cli_field_specs,
     parse_cli_offset,
+    parse_cli_port,
 )
 from speakeasy.config import SpeakeasyConfig
 from speakeasy.version import __version__
@@ -465,7 +466,7 @@ def main(argv: list[str] | None = None) -> None:
         action="store",
         dest="gdb_port",
         metavar="PORT",
-        type=int,
+        type=parse_cli_port,
         default=1234,
         required=False,
         help="Port on which the GDB server listens (default: 1234)",

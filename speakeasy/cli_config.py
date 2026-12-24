@@ -315,6 +315,18 @@ def parse_cli_offset(raw: str) -> int:
     return value
 
 
+def parse_cli_port(raw: str) -> int:
+    """
+    Parse a decimal TCP port.
+
+    Raises:
+        argparse.ArgumentTypeError: if the text is not a port from 1 to 65535.
+    """
+    if not raw.isdecimal() or not 1 <= int(raw) <= 65535:
+        raise argparse.ArgumentTypeError(f"must be a port from 1 to 65535: {raw}")
+    return int(raw)
+
+
 def parse_cli_mapping_entry(raw: str) -> tuple[str, str]:
     if "=" not in raw:
         raise argparse.ArgumentTypeError(f"Invalid mapping {raw!r}; expected KEY=VALUE")
