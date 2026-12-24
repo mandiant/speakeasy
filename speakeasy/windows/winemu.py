@@ -2529,6 +2529,19 @@ class WindowsEmulator(BinaryEmulator):
             self._start_resumed_thread(thread)
         return count
 
+    def terminate_thread(self, thread: objman.Thread, exit_code: int) -> None:
+        """
+        Set the exit code of thread, and remove its suspended run. A thread that ended keeps its exit code.
+
+        If thread is the current thread, its run ends. The queued run of another thread stays, because on Windows
+        such a thread runs from its creation and not only after the current run.
+        """
+        if thread.exit_code is None:
+            thread.exit_code = exit_code
+        if thread is self.get_current_thread():
+            self.end_run()
+        self.suspended_runs = [run for run in self.suspended_runs if run.thread is not thread]
+
     def _start_resumed_thread(self, thread):
         """
         Move the suspended run of thread to the queue.
@@ -2544,6 +2557,8 @@ class WindowsEmulator(BinaryEmulator):
 
         proc = thread.process
         if proc is None or proc not in self.child_processes or not proc.is_modified:
+            return
+        if thread.exit_code is not None:
             return
         context = thread.get_context()
         if self.get_arch() == _arch.ARCH_AMD64:

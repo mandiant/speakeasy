@@ -1411,18 +1411,16 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             DWORD dwExitCode
         );
 
-        Speakeasy does not model thread termination. The queued run of the thread still runs.
+        A thread in the queue still runs after the current run, so that the report shows its activity.
         """
         hThread, dwExitCode = argv
-        rv = 0
         obj = emu.get_handle_table().get(hThread, objman.Thread)
         if not obj:
             emu.set_last_error(windefs.ERROR_INVALID_HANDLE)
-            return rv
+            return False
 
-        rv = 1
-
-        return rv
+        emu.terminate_thread(obj, dwExitCode)
+        return True
 
     @apihook("GetThreadId", argc=1)
     def GetThreadId(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
