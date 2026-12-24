@@ -116,6 +116,10 @@ class Hook:
         self.added = False
         self.enabled = False
 
+    def _end_run(self, exception: Exception) -> bool:
+        """End the run with ``exception`` as its error. ctypes only prints an exception that leaves a callback."""
+        return self.emu._end_run_on_hook_error(f"Exception in the callback of a {type(self).__name__}", exception)
+
     def _wrap_code_cb(self, emu, addr, size, ctx=None):
         try:
             if self.enabled:
@@ -127,11 +131,16 @@ class Hook:
         except KeyboardInterrupt:
             self.emu.stop()
             return False
+        except Exception as e:
+            return self._end_run(e)
 
     def _wrap_intr_cb(self, emu, num, ctx=None):
-        if self.enabled:
-            return self.cb(self.emu, num)
-        return True
+        try:
+            if self.enabled:
+                return self.cb(self.emu, num)
+            return True
+        except Exception as e:
+            return self._end_run(e)
 
     def _wrap_memory_access_cb(self, emu, access, addr, size, value, ctx=None):
         try:
@@ -144,12 +153,17 @@ class Hook:
         except KeyboardInterrupt:
             self.emu.stop()
             return False
+        except Exception as e:
+            return self._end_run(e)
 
     def _wrap_invalid_insn_cb(self, emu, ctx=None):
-        if self.enabled:
-            return self.cb(self.emu)
-        # Unicorn reads True as "handled", so a disabled hook must not claim the instruction.
-        return False
+        try:
+            if self.enabled:
+                return self.cb(self.emu)
+            # Unicorn reads True as "handled", so a disabled hook must not claim the instruction.
+            return False
+        except Exception as e:
+            return self._end_run(e)
 
 
 class ApiHook(Hook):
@@ -325,12 +339,18 @@ class InstructionHook(Hook):
         self.enabled = False
 
     def _wrap_out_insn_cb(self, emu, port, size, value, ctx=None):
-        if self.enabled and self.covers_pc():
-            self.cb(self.emu, port, size, value)
+        try:
+            if self.enabled and self.covers_pc():
+                self.cb(self.emu, port, size, value)
+        except Exception as e:
+            self._end_run(e)
 
     def _wrap_syscall_insn_cb(self, emu, ctx=None):
-        if self.enabled and self.covers_pc():
-            self.cb(self.emu)
+        try:
+            if self.enabled and self.covers_pc():
+                self.cb(self.emu)
+        except Exception as e:
+            self._end_run(e)
 
 
 class InvalidInstructionHook(Hook):
