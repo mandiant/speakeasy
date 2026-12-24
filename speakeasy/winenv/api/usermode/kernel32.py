@@ -5935,24 +5935,8 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         );
         """
         lpFileTime1, lpFileTime2 = argv
-        rv = 0
-
-        ft = self.k32types.FILETIME(emu.get_ptr_size())
-
-        ft1 = self.mem_cast(ft, lpFileTime1)
-        ft2 = self.mem_cast(ft, lpFileTime2)
-
-        time1 = (ft1.dwHighDateTime << 32) | ft1.dwLowDateTime
-        time2 = (ft2.dwHighDateTime << 32) | ft2.dwLowDateTime
-
-        if time1 == time2:
-            rv = 0
-        elif time1 < time2:
-            rv = -1
-        else:
-            rv = 1
-
-        return rv
+        time1, time2 = (int.from_bytes(self.mem_read(ptr, 8), "little") for ptr in (lpFileTime1, lpFileTime2))
+        return (time1 > time2) - (time1 < time2)
 
     @apihook("FindResource", argc=3)
     def FindResource(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
