@@ -473,6 +473,8 @@ class FileManager:
             if rest <= 0 or size > rest:
                 return ddk.STATUS_INVALID_VIEW_SIZE, 0, 0
             size = size or rest
+        if address and address + size > 1 << (8 * self.emu.get_ptr_size()):
+            return ddk.STATUS_INVALID_PARAMETER, 0, 0
         memory = None
         try:
             if f and is_image:

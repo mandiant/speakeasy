@@ -343,6 +343,8 @@ class ApiHandler:
             windefs.MEM_COMMIT | windefs.MEM_RESERVE | windefs.MEM_RESET | windefs.MEM_RESET_UNDO
         ):
             return ddk.STATUS_INVALID_PARAMETER, 0, 0
+        if address and address + size > 1 << (8 * emu.get_ptr_size()):
+            return ddk.STATUS_INVALID_PARAMETER, 0, 0
 
         perms = self.win_perms_to_emu_perms(protect)
         guard = bool(protect & PAGE_PROTECTION_FLAGS.PAGE_GUARD)
