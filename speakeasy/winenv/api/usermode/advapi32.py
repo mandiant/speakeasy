@@ -1378,10 +1378,16 @@ class AdvApi32(api.ApiHandler):
             PTOKEN_PRIVILEGES PreviousState,
             PDWORD ReturnLength
         );
-        """
-        rv = True
 
-        return rv
+        The token has each privilege, so the last error is never ERROR_NOT_ALL_ASSIGNED. The handler does not write
+        PreviousState and ReturnLength.
+        """
+        TokenHandle = argv[0]
+        if not emu.get_handle_table().get(TokenHandle, objman.Token):
+            emu.set_last_error(windefs.ERROR_INVALID_HANDLE)
+            return False
+        emu.set_last_error(windefs.ERROR_SUCCESS)
+        return True
 
     @apihook("GetTokenInformation", argc=5)
     def GetTokenInformation(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
