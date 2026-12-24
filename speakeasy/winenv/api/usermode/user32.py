@@ -957,10 +957,10 @@ class User32(api.ApiHandler):
         if window and isinstance(window.class_name, str) and window.class_name.lower() == "syslistview32":
             if Msg in LIST_VIEW_COLUMN_MESSAGES:
                 return self.send_list_view_column_message(emu, window, Msg, wParam, lParam)
-        if hWnd in self.wndprocs:
-            emu.set_pc(self.wndprocs[hWnd])
-
-        return False
+        wndproc = self.get_window_procedure(hWnd)
+        if not wndproc:
+            return 0
+        return (yield GuestCall(wndproc, (hWnd, Msg, wParam, lParam)))
 
     def send_list_view_column_message(self, emu, window, msg, wparam, lparam):
         """Keep the columns of a list-view control as comctl32 does for the LVM_*COLUMN* messages."""
