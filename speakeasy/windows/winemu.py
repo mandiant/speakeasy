@@ -2442,14 +2442,7 @@ class WindowsEmulator(BinaryEmulator):
         if p.pe:
             ep_addr = (getattr(p.pe, "base", 0) or 0) + (getattr(p.pe, "ep", 0) or 0)
 
-        if t.ctx and self.get_arch() == _arch.ARCH_AMD64:
-            t.ctx.Rip = 0
-            t.ctx.Rcx = ep_addr
-            t.ctx.Rdx = peb_addr
-        elif t.ctx and self.get_arch() == _arch.ARCH_X86:
-            t.ctx.Eip = 0
-            t.ctx.Eax = ep_addr
-            t.ctx.Ebx = peb_addr
+        thread_context.set_thread_start(t.ctx, ep_addr, peb_addr)
 
         p.threads.append(t)
 
@@ -2474,6 +2467,7 @@ class WindowsEmulator(BinaryEmulator):
 
         thread = om.new_object(objman.Thread)
         thread.process = proc_obj
+        thread_context.set_thread_start(thread.ctx, addr, ctx)
         hnd = om.new_handle(thread)
 
         run = Run()
@@ -2544,14 +2538,19 @@ class WindowsEmulator(BinaryEmulator):
 
     def _start_resumed_thread(self, thread):
         """
-        Move the suspended run of thread to the queue.
+        Move the suspended run of thread to the queue. The run starts with the thread context.
 
         If thread has no suspended run and belongs to a child process that the guest changed, add a run at the start
         address of the thread context. Leave an unchanged child for child emulation.
         """
+        context = thread.get_context()
         for r in self.suspended_runs:
             if r.thread == thread:
                 _run = self.suspended_runs.pop(self.suspended_runs.index(r))
+                if _run.type == RunType.THREAD:
+                    _run.start_addr = thread_context.get_start_address(context)
+                    _run.args = (thread_context.get_start_parameter(context), *(_run.args or ())[1:])
+                    _run.registers = thread_context.get_start_registers(context)
                 self.run_queue.append(_run)
                 return
 
@@ -2560,15 +2559,7 @@ class WindowsEmulator(BinaryEmulator):
             return
         if thread.exit_code is not None:
             return
-        context = thread.get_context()
-        if self.get_arch() == _arch.ARCH_AMD64:
-            start_addr = context.Rip
-            if not start_addr and context.Rcx:
-                start_addr = context.Rcx
-        else:
-            start_addr = context.Eip
-            if not start_addr and context.Eax:
-                start_addr = context.Eax
+        start_addr = thread_context.get_start_address(context)
 
         # The context of a child that has an image in the emulated file system gets its entry point only when child
         # emulation loads the image, so the child stays for child emulation unless the parent set a start address.
@@ -2583,7 +2574,10 @@ class WindowsEmulator(BinaryEmulator):
         if mm:
             self.ensure_pe_import_hooks(mm.base)
 
-        self.create_thread(start_addr, 0, proc, name=ntpath.basename(proc.path))
+        parameter = thread_context.get_start_parameter(context)
+        _, new_thread = self.create_thread(start_addr, parameter, proc, name=ntpath.basename(proc.path))
+        if new_thread:
+            self.run_queue[-1].registers = thread_context.get_start_registers(context)
         self.child_processes.remove(proc)
 
     def get_process_peb(self, process):

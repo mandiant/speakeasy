@@ -109,6 +109,47 @@ def set_control(ctx, ip: int, sp: int) -> None:
         ctx.Eip, ctx.Esp = ip, sp
 
 
+def set_thread_start(ctx, address: int, parameter: int) -> None:
+    """
+    Set the start address and the parameter of a thread that has not run, where ``RtlUserThreadStart`` gets them.
+
+    The instruction pointer is 0 in place of the address of ``RtlUserThreadStart``.
+    """
+    if is_amd64(ctx):
+        ctx.Rip, ctx.Rcx, ctx.Rdx = 0, address, parameter
+    else:
+        ctx.Eip, ctx.Eax, ctx.Ebx = 0, address, parameter
+
+
+def get_start_address(ctx) -> int:
+    """
+    Get the address where a thread that has not run starts.
+
+    This is the instruction pointer if the guest set it, else the start address of the thread.
+    """
+    start: int = ctx.Rcx if is_amd64(ctx) else ctx.Eax
+    return instruction_pointer(ctx) or start
+
+
+def get_start_parameter(ctx) -> int:
+    parameter: int = ctx.Rdx if is_amd64(ctx) else ctx.Ebx
+    return parameter
+
+
+def get_start_registers(ctx) -> dict[int, int]:
+    """
+    Get the registers that a thread that has not run starts with, by Unicorn register.
+
+    If the guest did not set the instruction pointer, ``RtlUserThreadStart`` sets the registers, so the result is
+    empty. The stack pointer is not in the result, because the runs of all threads use one stack.
+    """
+    if not instruction_pointer(ctx):
+        return {}
+    registers = CPU_REGISTERS_AMD64 if is_amd64(ctx) else CPU_REGISTERS_I386
+    skipped = {"Rip", "Rsp", "Eip", "Esp", *_FLAGS_AND_SEGMENT_REGISTERS}
+    return {reg: getattr(ctx, name) for name, reg in registers.items() if name not in skipped}
+
+
 def register_state(ctx) -> dict[str, int]:
     """Get the general purpose registers of ctx, with the names of the register state of the emulator."""
     if is_amd64(ctx):
