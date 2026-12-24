@@ -14,9 +14,12 @@ from typing import TYPE_CHECKING, Any
 
 import speakeasy.winenv.defs.windows.windows as windefs
 from speakeasy.config import ByteFillConfig, FileEntry, FileEntryFullPath, FilesystemConfig, SpeakeasyConfig
-from speakeasy.errors import FileSystemEmuError
+from speakeasy.errors import FileSystemEmuError, OutOfMemoryError
+from speakeasy.memmgr import ALLOCATION_GRANULARITY
 from speakeasy.profiler_events import EventType
 from speakeasy.windows.handles import HandleTable
+from speakeasy.winenv.defs.enums import PAGE_PROTECTION_FLAGS
+from speakeasy.winenv.defs.nt import ddk
 
 if TYPE_CHECKING:
     from speakeasy.windows.objman import Process
@@ -351,6 +354,49 @@ class FileManager:
             if fm.name and get_object_name_key(fm.name) == key:
                 return self.new_handle(fm)
         return None
+
+    def map_view(
+        self, mapping: FileMap, offset: int, size: int, address: int, perms: int, tag: str, process: Process | None
+    ) -> tuple[int, int, int]:
+        """
+        Map a view of a mapping as ``NtMapViewOfSection`` does, and return the status, the base and the size.
+
+        The view starts at ``address``, or at any free address if ``address`` is 0. A size of 0 gives the rest of the
+        section. A view of an image has the layout of the image in memory. If memory of the caller takes the range of
+        a view in another process, the view moves, as an allocation does.
+        """
+        f = mapping.backed_file
+        data = b""
+        if f:
+            data = f.get_contents()
+            if mapping.prot & PAGE_PROTECTION_FLAGS.SEC_IMAGE:
+                pe = self.emu.load_pe(data=data)
+                data, size = pe.mapped_image, pe.image_size
+            else:
+                data = data[offset : offset + size if size else None]
+                size = len(data)
+            tag += "." + ntpath.basename(f.path).replace(".", "_")
+        elif not size:
+            size = mapping.size - offset
+
+        try:
+            if address:
+                base, size = self.emu.get_valid_ranges(size, address)
+            else:
+                base, size = self.emu.get_valid_ranges(size, alignment=ALLOCATION_GRANULARITY)
+        except OutOfMemoryError:
+            return ddk.STATUS_NO_MEMORY, 0, 0
+        if address and base != address and self.emu.has_address_conflict(process, address, size):
+            return ddk.STATUS_CONFLICTING_ADDRESSES, 0, 0
+
+        is_shared = not mapping.prot & PAGE_PROTECTION_FLAGS.SEC_IMAGE
+        self.emu.mem_map(size, base=base, perms=perms, tag=tag, shared=is_shared, process=process)
+        self.emu.mem_write(base, data)
+        for view in mapping.views.values():
+            if view.size == size and view.offset == offset:
+                self.emu.mem_write(base, self.emu.mem_read(view.base, size))
+        mapping.add_view(base, offset, size, perms)
+        return ddk.STATUS_SUCCESS, base, size
 
     def get_mapping_from_addr(self, addr):
         for fmap in self.mappings:

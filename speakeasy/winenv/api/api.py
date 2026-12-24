@@ -377,14 +377,8 @@ class ApiHandler:
             base, region_size = emu.get_valid_ranges(region_size, addr=start, alignment=alignment)
         except OutOfMemoryError:
             return ddk.STATUS_NO_MEMORY, 0, 0
-        if address and base != start:
-            # All processes share one address space, so memory of the caller can take the range in another
-            # process. The allocation then moves, so that a process hollowing sample still writes its payload
-            # and resumes the target.
-            end = start + region_size
-            taken = [m for m in emu.get_mem_maps() if m.base < end and start < m.base + m.size]
-            if process is emu.get_current_process() or any(m.process is process for m in taken):
-                return ddk.STATUS_CONFLICTING_ADDRESSES, 0, 0
+        if address and base != start and emu.has_address_conflict(process, start, region_size):
+            return ddk.STATUS_CONFLICTING_ADDRESSES, 0, 0
 
         base = self.mem_alloc(region_size, base=base, tag=tag, flags=protect, perms=perms, process=process)
         if guard and process is emu.get_current_process():
