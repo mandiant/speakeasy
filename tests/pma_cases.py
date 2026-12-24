@@ -88,7 +88,7 @@ PMA_CASES: tuple[PmaCase, ...] = (
     PmaCase(
         name="pma-03-04-in",
         sample="Practical Malware Analysis Lab 03-04.exe_",
-        expected_apis=("ADVAPI32.ChangeServiceConfigA", "KERNEL32.CopyFileA", "ADVAPI32.RegSetValueExA"),
+        expected_apis=("ADVAPI32.CreateServiceA", "KERNEL32.CopyFileA", "ADVAPI32.RegSetValueExA"),
         profile=profile_pma_0304_in,
     ),
     PmaCase(

@@ -353,12 +353,15 @@ def test_lookup_account_sid_reports_the_sizes(dll_emu: Speakeasy) -> None:
     assert dll_emu.mem_read(name, name_size)[-1:] == b"\x00"
     assert dll_emu.mem_read(dom, dom_size)[-1:] == b"\x00"
     assert (_dword(dll_emu, cch_name), _dword(dll_emu, cch_dom)) == (name_size - 1, dom_size - 1)
-    assert _dword(dll_emu, use) == 1
+    assert dll_emu.read_mem_string(name, 1) == "SYSTEM"
+    assert dll_emu.read_mem_string(dom, 1) == "NT AUTHORITY"
+    assert _dword(dll_emu, use) == 5
 
 
 def test_get_user_name_ex_reports_the_size(dll_emu: Speakeasy) -> None:
     start_process(dll_emu)
-    user = dll_emu.emu.config.user.name
+    config = dll_emu.emu.config
+    user = f"{config.system.domain}\\{config.user.name}"
     size = alloc(dll_emu, struct.pack("<I", 0))
     rv, _ = call(dll_emu, "secur32", "GetUserNameExA", [2, 0, size])
     assert (rv, _last_error(dll_emu), _dword(dll_emu, size)) == (0, windefs.ERROR_MORE_DATA, len(user) + 1)

@@ -52,6 +52,7 @@ class AdvApi32(api.ApiHandler):
     def __init__(self, emu):
         super().__init__(emu)
         self.md5_contexts: dict[int, hashlib._Hash] = {}
+        self.services: dict[int, str] = {}
         self.k32types = k32defs
         self.win = adv32defs
 
@@ -162,7 +163,6 @@ class AdvApi32(api.ApiHandler):
         );
         """
         hKey, lpValueName, lpReserved, lpType, lpData, lpcbData = argv
-        rv = windefs.ERROR_SUCCESS
 
         cw = self.get_char_width(ctx)
         value_name = ""
@@ -180,22 +180,9 @@ class AdvApi32(api.ApiHandler):
         if not key:
             return windefs.ERROR_INVALID_HANDLE
         val = emu.regman.read_value(key, value_name, cw, handle=hKey, buffer=lpData, size=length)
-        if val:
-            rv = self.write_value_data(val, cw, lpType, ctx.args["lpType"], lpData, lpcbData, length)
-
-        # For now, return an empty buffer
-        else:
-            output = b"\x00" * length
-            if lpData:
-                try:
-                    self.mem_write(lpData, output)
-                except Exception:
-                    return windefs.ERROR_INVALID_PARAMETER
-            if lpcbData:
-                self.write_dword(lpcbData, len(output))
-            rv = windefs.ERROR_SUCCESS
-
-        return rv
+        if not val:
+            return windefs.ERROR_FILE_NOT_FOUND
+        return self.write_value_data(val, cw, lpType, ctx.args["lpType"], lpData, lpcbData, length)
 
     @apihook("RegSetValueEx", argc=6, conv=_arch.CALL_CONV_STDCALL)
     def RegSetValueEx(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -764,6 +751,25 @@ class AdvApi32(api.ApiHandler):
 
         return hScm
 
+    def get_service_key_path(self, name: str) -> str:
+        return f"HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\{name}"
+
+    def is_service_installed(self, emu: "Win32Emulator", name: str) -> bool:
+        """Tell if a service is a usual service of Windows or has an ImagePath in the registry."""
+        path = self.get_service_key_path(name)
+        if path.lower() in emu.regman.deleted_paths:
+            return False
+        names = {service[0].lower() for service in adv32defs.EMULATED_SERVICES} | adv32defs.OTHER_WINDOWS_SERVICES
+        if name.lower() in names:
+            return True
+        key = emu.regman.get_key_from_path(path) or emu.regman.get_key_from_config(path)
+        return key is not None and key.get_value("ImagePath") is not None
+
+    def new_service_handle(self, emu: "Win32Emulator", name: str) -> int:
+        handle: int = emu.handle_allocator.allocate_handle()
+        self.services[handle] = name
+        return handle
+
     @apihook("CreateService", argc=13)
     def CreateService(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
         """
@@ -801,6 +807,7 @@ class AdvApi32(api.ApiHandler):
 
         cw = self.get_char_width(ctx)
 
+        _sname = ""
         if lpServiceName:
             _sname = self.read_mem_string(lpServiceName, cw)
             ctx.args["lpServiceName"].display = _sname
@@ -813,7 +820,10 @@ class AdvApi32(api.ApiHandler):
             ctx.args["lpBinaryPathName"].display = _bpname
 
         if lpServiceName:
-            key = emu.regman.create_key(f"HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\{_sname}")
+            if self.is_service_installed(emu, _sname):
+                emu.set_last_error(windefs.ERROR_SERVICE_EXISTS)
+                return 0
+            key = emu.regman.create_key(self.get_service_key_path(_sname))
             key.create_value("Type", REG_VALUE_TYPE.REG_DWORD, dwServiceType)
             key.create_value("Start", REG_VALUE_TYPE.REG_DWORD, dwStartType)
             key.create_value("ErrorControl", REG_VALUE_TYPE.REG_DWORD, dwErrorControl)
@@ -821,10 +831,8 @@ class AdvApi32(api.ApiHandler):
             if lpDisplayName:
                 key.create_value("DisplayName", REG_VALUE_TYPE.REG_SZ, _dname)
 
-        hSvc = self.mem_alloc(size=8)
         emu.set_last_error(windefs.ERROR_SUCCESS)
-
-        return hSvc
+        return self.new_service_handle(emu, _sname)
 
     @apihook("StartService", argc=3)
     def StartService(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -954,14 +962,12 @@ class AdvApi32(api.ApiHandler):
             SC_HANDLE hSCObject
         );
 
-        Speakeasy does not model the state of services, so it does not free the handle. A free with mem_free would
-        free any guest allocation that contains the value.
+        The call succeeds for each value, because the handles of OpenSCManager are not recorded.
         """
-        rv = 1
-
+        (hSCObject,) = argv
+        self.services.pop(hSCObject, None)
         emu.set_last_error(windefs.ERROR_SUCCESS)
-
-        return rv
+        return 1
 
     @apihook("ChangeServiceConfig", argc=11)
     def ChangeServiceConfig(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -1160,6 +1166,15 @@ class AdvApi32(api.ApiHandler):
         if not sid or not emu.is_address_valid(sid + 1):
             return 0
         return 8 + 4 * self.mem_read(sid + 1, 1)[0]
+
+    def get_sid_text(self, emu, sid):
+        """Get a SID as text, such as S-1-5-18, or an empty string for an invalid address."""
+        length = self.get_sid_length(emu, sid)
+        if not length:
+            return ""
+        data = self.mem_read(sid, length)
+        subauthorities = struct.unpack_from(f"<{data[1]}I", data, 8)
+        return "-".join(["S", str(data[0]), str(int.from_bytes(data[2:8], "big")), *map(str, subauthorities)])
 
     @apihook("GetLengthSid", argc=1)
     def GetLengthSid(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -1365,16 +1380,21 @@ class AdvApi32(api.ApiHandler):
         );
         """
         lpSystemName, lpName, lpLuid = argv
-        rv = False
         cw = self.get_char_width(ctx)
+        name = ""
 
         if lpSystemName:
             ctx.args["lpSystemName"].display = self.read_mem_string(lpSystemName, cw)
         if lpName:
-            ctx.args["lpName"].display = self.read_mem_string(lpName, cw)
-            rv = True
+            name = self.read_mem_string(lpName, cw)
+            ctx.args["lpName"].display = name
 
-        return rv
+        for luid, privilege in enumerate(adv32defs.PRIVILEGE_NAMES, adv32defs.FIRST_PRIVILEGE_LUID):
+            if privilege.lower() == name.lower():
+                self.write_qword(lpLuid, luid)
+                return True
+        emu.set_last_error(windefs.ERROR_NO_SUCH_PRIVILEGE)
+        return False
 
     @apihook("AdjustTokenPrivileges", argc=6)
     def AdjustTokenPrivileges(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -1387,10 +1407,16 @@ class AdvApi32(api.ApiHandler):
             PTOKEN_PRIVILEGES PreviousState,
             PDWORD ReturnLength
         );
-        """
-        rv = True
 
-        return rv
+        The token has each privilege, so the last error is never ERROR_NOT_ALL_ASSIGNED. The handler does not write
+        PreviousState and ReturnLength.
+        """
+        TokenHandle = argv[0]
+        if not emu.get_handle_table().get(TokenHandle, objman.Token):
+            emu.set_last_error(windefs.ERROR_INVALID_HANDLE)
+            return False
+        emu.set_last_error(windefs.ERROR_SUCCESS)
+        return True
 
     @apihook("GetTokenInformation", argc=5)
     def GetTokenInformation(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -1424,14 +1450,11 @@ class AdvApi32(api.ApiHandler):
         );
         """
         Sid, StringSid = argv
-        length = self.get_sid_length(emu, Sid)
-        if not length or not StringSid:
-            emu.set_last_error(windefs.ERROR_INVALID_SID if not length else windefs.ERROR_INVALID_PARAMETER)
+        text = self.get_sid_text(emu, Sid)
+        if not text or not StringSid:
+            emu.set_last_error(windefs.ERROR_INVALID_SID if not text else windefs.ERROR_INVALID_PARAMETER)
             return False
 
-        data = self.mem_read(Sid, length)
-        subauthorities = struct.unpack_from(f"<{data[1]}I", data, 8)
-        text = "-".join(["S", str(data[0]), str(int.from_bytes(data[2:8], "big")), *map(str, subauthorities)])
         cw = self.get_char_width(ctx)
         buf = self.heap_alloc((len(text) + 1) * cw, heap="LocalAlloc")
         self.write_mem_string(text, buf, cw)
@@ -1538,7 +1561,7 @@ class AdvApi32(api.ApiHandler):
         cbsid = int.from_bytes(cbsid, "little")
         ctx.args["cbSid"].display = hex(cbsid)
 
-        domain = emu.config.system.domain or ""
+        domain = emu.config.system.domain or emu.config.system.hostname
         cchdomname = self.mem_read(cchReferencedDomainName, 4)
         cbcchdomname = int.from_bytes(cchdomname, "little")
         ctx.args["cchReferencedDomainName"].display = hex(cbcchdomname)
@@ -1575,6 +1598,8 @@ class AdvApi32(api.ApiHandler):
             LPDWORD cchReferencedDomainName,
             PSID_NAME_USE peUse
         );
+
+        Only the user of the config and the well-known SIDs of WELL_KNOWN_ACCOUNTS have a name.
         """
         lpSystemName, Sid, Name, cchName, ReferencedDomainName, cchReferencedDomainName, peUse = argv
         rv = False
@@ -1588,13 +1613,29 @@ class AdvApi32(api.ApiHandler):
         if not cchName or not cchReferencedDomainName:
             return rv
 
+        sid = self.get_sid_text(emu, Sid)
+        if not sid:
+            emu.set_last_error(windefs.ERROR_INVALID_SID)
+            return rv
+        ctx.args["Sid"].display = sid
+        if sid == emu.config.user.sid:
+            user, domain, sid_type = (
+                emu.config.user.name,
+                emu.config.system.domain or emu.config.system.hostname,
+                adv32defs.SID_TYPE_USER,
+            )
+        elif sid in adv32defs.WELL_KNOWN_ACCOUNTS:
+            user, domain, sid_type = adv32defs.WELL_KNOWN_ACCOUNTS[sid]
+        else:
+            emu.set_last_error(windefs.ERROR_NONE_MAPPED)
+            return rv
+
         name_size = self.mem_read(cchName, 4)
         name_size = int.from_bytes(name_size, "little")
 
         dom_size = self.mem_read(cchReferencedDomainName, 4)
         dom_size = int.from_bytes(dom_size, "little")
 
-        user, domain = "myuser", "mydomain"
         if not Name or not ReferencedDomainName or name_size < len(user) + 1 or dom_size < len(domain) + 1:
             self.write_dword(cchName, len(user) + 1)
             self.write_dword(cchReferencedDomainName, len(domain) + 1)
@@ -1606,7 +1647,7 @@ class AdvApi32(api.ApiHandler):
         self.write_dword(cchName, len(user))
         self.write_dword(cchReferencedDomainName, len(domain))
         if peUse:
-            self.write_dword(peUse, 1)
+            self.write_dword(peUse, sid_type)
         rv = True
 
         return rv
@@ -1845,9 +1886,11 @@ class AdvApi32(api.ApiHandler):
         BOOL CryptDestroyHash(
             HCRYPTHASH hHash
         );
-
-        Speakeasy does not model the lifetime of hash objects, so the handle stays valid.
         """
+        (hHash,) = argv
+        if not emu.get_crypt_manager().destroy_hash(hHash):
+            emu.set_last_error(windefs.ERROR_INVALID_HANDLE)
+            return 0
         return 1
 
     @apihook("CryptDeriveKey", argc=5)
@@ -2123,7 +2166,6 @@ class AdvApi32(api.ApiHandler):
         """
         lpSubKey: int | str
         hkey, lpSubKey, lpValue, dwFlags, pdwType, pvData, pcbData = argv
-        rv = windefs.ERROR_SUCCESS
 
         cw = self.get_char_width(ctx)
         if lpSubKey:
@@ -2149,19 +2191,10 @@ class AdvApi32(api.ApiHandler):
             if not hnd:
                 return windefs.ERROR_FILE_NOT_FOUND
             key = self.get_reg_key(hnd)
-        if key:
-            val = emu.regman.read_value(key, value_name, cw, handle=hnd, buffer=pvData, size=length)
-            if val:
-                rv = self.write_value_data(val, cw, pdwType, ctx.args["pdwType"], pvData, pcbData, length)
-
-            # For now, return an empty buffer
-            else:
-                output = b"\x00" * length
-                if pvData:
-                    self.mem_write(pvData, output)
-                rv = windefs.ERROR_SUCCESS
-
-        return rv
+        val = emu.regman.read_value(key, value_name, cw, handle=hnd, buffer=pvData, size=length)
+        if not val:
+            return windefs.ERROR_FILE_NOT_FOUND
+        return self.write_value_data(val, cw, pdwType, ctx.args["pdwType"], pvData, pcbData, length)
 
     @apihook("EnumServicesStatus", argc=8, conv=_arch.CALL_CONV_STDCALL)
     def EnumServicesStatus(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -2254,7 +2287,10 @@ class AdvApi32(api.ApiHandler):
         cw = self.get_char_width(ctx)
         svcname = self.read_mem_string(lpServiceName, cw)
         ctx.args["lpServiceName"].display = svcname
-        return emu.handle_allocator.allocate_handle()
+        if not self.is_service_installed(emu, svcname):
+            emu.set_last_error(windefs.ERROR_SERVICE_DOES_NOT_EXIST)
+            return 0
+        return self.new_service_handle(emu, svcname)
 
     @apihook("DeleteService", argc=1, conv=_arch.CALL_CONV_STDCALL)
     def DeleteService(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -2263,6 +2299,15 @@ class AdvApi32(api.ApiHandler):
             SC_HANDLE hService
         );
 
-        Speakeasy does not model the state of services. DeleteService only returns success.
+        The service is removed at once. Windows keeps it until each handle of the service is closed.
         """
+        (hService,) = argv
+        name = self.services.get(hService)
+        if name is None:
+            emu.set_last_error(windefs.ERROR_INVALID_HANDLE)
+            return 0
+        if not self.is_service_installed(emu, name):
+            emu.set_last_error(windefs.ERROR_SERVICE_MARKED_FOR_DELETE)
+            return 0
+        emu.regman.remove_tree(self.get_service_key_path(name))
         return 1

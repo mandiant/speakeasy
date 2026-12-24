@@ -3192,15 +3192,31 @@ class Ntoskrnl(api.ApiHandler):
 
         key = self.get_reg_key(KeyHandle)
         if key:
+            rv = ddk.STATUS_OBJECT_NAME_NOT_FOUND
             ValueName = emu.regman.read_value(key, name, 2, handle=KeyHandle, buffer=KeyValueInformation, size=Length)
             if ValueName:
                 data = ValueName.get_bytes(2)
                 output = b""
-                if KeyValueInformationClass == regdefs.KEY_VALUE_INFORMATION_CLASS.KeyValuePartialInformation:
+                header_size = 0
+                if KeyValueInformationClass == regdefs.KEY_VALUE_INFORMATION_CLASS.KeyValueBasicInformation:
+                    basic = regdefs.KEY_VALUE_BASIC_INFORMATION(emu.get_ptr_size())
+                    basic.Type = ValueName.get_type()
+                    val_name = ValueName.get_name().encode("utf-16le")
+                    basic.NameLength = len(val_name)
+                    header_size = self.sizeof(basic)
+                    output = self.get_bytes(basic) + val_name
+                elif KeyValueInformationClass == regdefs.KEY_VALUE_INFORMATION_CLASS.KeyValuePartialInformation:
                     partial = regdefs.KEY_VALUE_PARTIAL_INFORMATION(emu.get_ptr_size())
                     partial.Type = ValueName.get_type()
                     partial.DataLength = len(data)
+                    header_size = self.sizeof(partial)
                     output = self.get_bytes(partial) + data
+                elif KeyValueInformationClass == regdefs.KEY_VALUE_INFORMATION_CLASS.KeyValuePartialInformationAlign64:
+                    aligned = regdefs.KEY_VALUE_PARTIAL_INFORMATION_ALIGN64(emu.get_ptr_size())
+                    aligned.Type = ValueName.get_type()
+                    aligned.DataLength = len(data)
+                    header_size = self.sizeof(aligned)
+                    output = self.get_bytes(aligned) + data
                 elif KeyValueInformationClass in (
                     regdefs.KEY_VALUE_INFORMATION_CLASS.KeyValueFullInformation,
                     regdefs.KEY_VALUE_INFORMATION_CLASS.KeyValueFullInformationAlign64,
@@ -3224,15 +3240,16 @@ class Ntoskrnl(api.ApiHandler):
                         padding = b"\x00" * (vi.DataOffset - name_end)
                     else:
                         vi.DataOffset = 0xFFFFFFFF
+                    header_size = self.sizeof(vi)
                     output = self.get_bytes(vi) + val_name + padding + data
                 else:
                     raise ApiEmuError(f"Unsupported information class: 0x{KeyValueInformationClass:x}")
                 self.write_dword(ResultLength, len(output))
-                if len(output) > Length:
+                if Length < header_size:
                     rv = ddk.STATUS_BUFFER_TOO_SMALL
                 else:
-                    self.mem_write(KeyValueInformation, output)
-                    rv = ddk.STATUS_SUCCESS
+                    self.mem_write(KeyValueInformation, output[:Length])
+                    rv = ddk.STATUS_BUFFER_OVERFLOW if len(output) > Length else ddk.STATUS_SUCCESS
 
         return rv
 

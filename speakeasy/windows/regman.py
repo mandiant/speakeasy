@@ -141,8 +141,14 @@ class RegKey:
         return self.path
 
     def create_value(self, name, val_type, value):
-        val = RegValue(name, val_type, value)
-        self.values.append(val)
+        """Set a value, and create it when the key does not have it."""
+        val = self.get_value(name)
+        if val:
+            val.type = val_type
+            val.data = val.normalize_value(val_type, value)
+        else:
+            val = RegValue(name, val_type, value)
+            self.values.append(val)
         return val
 
     def get_values(self):
@@ -232,7 +238,15 @@ class RegistryManager:
     def get_key_from_path(self, path: str) -> RegKey | None:
         path = self.normalize_reg_path(path)
         for key in self.keys:
-            if fnmatch.fnmatch(key.get_path().lower(), path.lower()):
+            if key.get_path().lower() == path.lower():
+                return key
+        return None
+
+    def find_key(self, pattern: str) -> RegKey | None:
+        """Get the first key with a path that matches a pattern with wildcards, or None."""
+        pattern = self.normalize_reg_path(pattern).lower()
+        for key in self.keys:
+            if fnmatch.fnmatchcase(key.get_path().lower(), pattern):
                 return key
         return None
 
@@ -357,6 +371,13 @@ class RegistryManager:
         self.record_event(key.get_path(), EventType.REG_DELETE_KEY, handle=handle)
         return True
 
+    def remove_tree(self, path):
+        """Remove the key of a path and its subkeys, with no event. The configuration does not give them again."""
+        path = path.lower()
+        removed = {path} | {p.lower() for p in self.get_key_paths() if p.lower().startswith(path + "\\")}
+        self.deleted_paths |= removed
+        self.keys = [key for key in self.keys if key.get_path().lower() not in removed]
+
     def list_subkeys(self, key, handle=0):
         """Get the names of the subkeys of a key."""
         subkeys = self.get_subkeys(key)
@@ -389,12 +410,7 @@ class RegistryManager:
 
         ``raw`` is the data as the caller gives it, for the event.
         """
-        val = key.get_value(name)
-        if val:
-            val.type = val_type
-            val.data = val.normalize_value(val_type, data)
-        else:
-            val = key.create_value(name, val_type, data)
+        val = key.create_value(name, val_type, data)
         self.record_event(
             key.get_path(),
             EventType.REG_WRITE_VALUE,

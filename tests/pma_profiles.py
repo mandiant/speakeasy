@@ -35,6 +35,9 @@ def profile_pma_0104(cfg: dict[str, Any], _: Path) -> CaseRuntime:
     return CaseRuntime()
 
 
+SERVICES_KEY = "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services"
+
+
 def ensure_pma_0304_registry(cfg: dict[str, Any]) -> None:
     key: dict[str, Any] = {
         "path": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft \\XPS",
@@ -60,6 +63,12 @@ def profile_pma_0304_in(cfg: dict[str, Any], _: Path) -> CaseRuntime:
 def profile_pma_0304_re(cfg: dict[str, Any], _: Path) -> CaseRuntime:
     set_main_command_line(cfg, "svchost.exe -re abcd")
     ensure_pma_0304_registry(cfg)
+    cfg["registry"]["keys"].append(
+        {
+            "path": f"{SERVICES_KEY}\\Practical Malware Analysis Lab 03-04",
+            "values": [{"name": "ImagePath", "type": "REG_EXPAND_SZ", "data": "C:\\Windows\\system32\\lab.exe"}],
+        }
+    )
     return CaseRuntime()
 
 
