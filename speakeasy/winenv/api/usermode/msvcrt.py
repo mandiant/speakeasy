@@ -1,5 +1,6 @@
 # Copyright (C) 2020 FireEye, Inc. All Rights Reserved.
 
+import ctypes as ct
 import io
 import math
 import ntpath
@@ -1385,8 +1386,7 @@ class Msvcrt(api.ApiHandler):
         );
         """
         (n,) = argv
-        y = abs(n)
-        return y
+        return abs(ct.c_int32(n).value)
 
     @apihook("strstr", argc=2, conv=e_arch.CALL_CONV_CDECL)
     def strstr(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
