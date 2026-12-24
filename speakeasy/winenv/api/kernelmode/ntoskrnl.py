@@ -1815,8 +1815,9 @@ class Ntoskrnl(api.ApiHandler):
 
         apc = self.win.KAPC(emu.get_ptr_size())
         apc.Type = 0x12
+        apc.Size = apc.sizeof()
         apc.Thread = Thread
-        apc.ApcStateIndex = Environment
+        apc.ApcStateIndex = 0 if Environment == ddk.CURRENT_APC_ENVIRONMENT else Environment
         apc.KernelRoutine = KernelRoutine
         apc.RundownRoutine = RundownRoutine
         apc.NormalRoutine = NormalRoutine
@@ -1824,6 +1825,7 @@ class Ntoskrnl(api.ApiHandler):
         if NormalRoutine:
             apc.ApcMode = ProcessorMode
             apc.NormalContext = NormalContext
+        self.mem_write(Apc, apc.get_bytes())
 
     @apihook("MmMapLockedPagesSpecifyCache", argc=6)
     def MmMapLockedPagesSpecifyCache(
