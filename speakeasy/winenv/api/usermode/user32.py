@@ -1345,7 +1345,7 @@ class User32(api.ApiHandler):
             if not parent:
                 emu.set_last_error(windefs.ERROR_INVALID_WINDOW_HANDLE)
                 return 0
-            windows = self._get_descendant_windows(parent)
+            windows = self._get_child_windows(parent)
         else:
             windows = self._get_top_level_windows(emu)
         if not windows:
@@ -1383,14 +1383,6 @@ class User32(api.ApiHandler):
             for hnd, w in self.sessman.windows.items()
             if isinstance(hnd, int) and self._get_parent_window(w) is parent
         ]
-
-    def _get_descendant_windows(self, parent: sessman.Window) -> list[sessman.Window]:
-        """Get the descendants of a window, with each window before its children."""
-        windows = []
-        for child in self._get_child_windows(parent):
-            windows.append(child)
-            windows.extend(self._get_descendant_windows(child))
-        return windows
 
     def _get_related_window(self, emu: "Win32Emulator", hWnd: int, uCmd: int) -> int:
         window = self.sessman.get_window(hWnd)
