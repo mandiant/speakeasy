@@ -779,6 +779,8 @@ class Win32Emulator(WindowsEmulator):
         for mm in self.get_mem_maps():
             if mm.free and not keep_freed:
                 continue
+            if mm.base in self._user_shared_data_mirrors:
+                continue
             data = None
             if capture_dumps and self._is_guest_memory(mm):
                 try:

@@ -548,6 +548,8 @@ class WindowsEmulator(BinaryEmulator):
         self.rng: random.Random = random.Random(self.config.system.random_seed)
         self.start_time: int = winemu.get_filetime(parse_start_time(self.config.system.start_time))
         self._user_shared_data_bases: list[int] = []
+        # The addresses where Unicorn reads the kernel page of KUSER_SHARED_DATA, and the kernel address of the page.
+        self._user_shared_data_mirrors: dict[int, int] = {}
         self._io_manager: Any | None = None
 
     def _parse_config(self, config):
@@ -1125,10 +1127,11 @@ class WindowsEmulator(BinaryEmulator):
 
         # On x64, Unicorn truncates the address of a guest memory access to 52 bits, so a read from the kernel
         # address goes to the truncated address. Map the page there too.
-        mirrors = {a & self._X64_EXEC_ADDR_MASK for a in aliases if a & self._X64_EXEC_ADDR_MASK != a}
+        truncated = {a & self._X64_EXEC_ADDR_MASK: a for a in aliases}
+        self._user_shared_data_mirrors = {mirror: a for mirror, a in truncated.items() if mirror != a}
 
         # The user mode address is the same on x86 and x64.
-        bases = [0x7FFE0000] + aliases + list(mirrors)
+        bases = [0x7FFE0000] + aliases + list(self._user_shared_data_mirrors)
 
         kuser_tag = "emu.struct.KUSER_SHARED_DATA"
 
@@ -3002,6 +3005,8 @@ class WindowsEmulator(BinaryEmulator):
         For an address in a module image outside the headers and the sections, get the full image and False.
         Return None if ``address`` is not mapped.
         """
+        page = address & ~(self.page_size - 1)
+        address += self._user_shared_data_mirrors.get(page, page) - page
         mm = self.get_address_map(address)
         if mm is None:
             return None
