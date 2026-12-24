@@ -45,6 +45,27 @@ INT_BITS = {"hh": 8, "h": 16, "ll": 64, "I64": 64, "q": 64, "j": 64}
 VIRTUAL_ALLOC_TAGS = ("api.VirtualAlloc", "api.ZwAllocateVirtualMemory")
 
 
+def render_format_int(conv: str, flags: str, width: int, precision: int | None, value: int) -> str:
+    """Render the value of an integer conversion of printf, such as ``x`` or ``d``."""
+    digits = format(abs(value), {"i": "d", "u": "d"}.get(conv, conv))
+    if precision is not None:
+        digits = digits.rjust(precision, "0") if value or precision else ""
+
+    prefix = ""
+    if conv in "di":
+        prefix = "-" if value < 0 else "+" if "+" in flags else " " if " " in flags else ""
+    elif "#" in flags and conv in "xX" and value:
+        prefix = "0" + conv
+    elif "#" in flags and conv == "o" and not digits.startswith("0"):
+        prefix = "0"
+
+    if "-" in flags:
+        return (prefix + digits).ljust(width)
+    if "0" in flags and precision is None:
+        digits = digits.rjust(width - len(prefix), "0")
+    return (prefix + digits).rjust(width)
+
+
 def get_format_slot_sizes(spec: re.Match, ptr_size: int) -> list[int]:
     """
     Get the size in bytes of each argument that one printf conversion reads.
@@ -766,19 +787,18 @@ class ApiHandler:
             value = next_value(size)
             bits = INT_BITS.get(length, size * 8 if length in ("I", "z", "t") else 32)
 
-            if conv in "di":
-                out.append((fmt + "d") % to_signed(value, bits))
-            elif conv in "ouxX":
-                out.append((fmt + conv.replace("u", "d")) % (value & ((1 << bits) - 1)))
+            if conv in "diouxXpP":
+                digits = None if precision is None else int(precision or 0)
+                if conv in "pP":
+                    # The CRT prints every hex digit of a pointer in uppercase.
+                    conv, bits, digits = "X", 8 * ptr_size, 2 * ptr_size
+                value = to_signed(value, bits) if conv in "di" else value & ((1 << bits) - 1)
+                out.append(render_format_int(conv, flags, int(width or 0), digits, value))
             elif conv in "eEfFgG":
                 out.append((fmt + conv) % struct.unpack("<d", struct.pack("<Q", value))[0])
             elif conv in "aA":
                 text = struct.unpack("<d", struct.pack("<Q", value))[0].hex()
                 out.append(text.upper() if conv == "A" else text)
-            elif conv in "pP":
-                # The CRT prints every hex digit of a pointer in uppercase and ignores the 0 flag
-                fmt = f"%{flags.replace('0', '')}{width}.{2 * ptr_size}X"
-                out.append(fmt % (value & ((1 << (8 * ptr_size)) - 1)))
             elif conv in "cCsSZ":
                 is_wide = length in ("l", "w") or (length != "h" and (conv in "CS") != wide)
                 if conv in "cC":
