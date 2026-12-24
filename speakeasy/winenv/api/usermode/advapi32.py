@@ -162,7 +162,6 @@ class AdvApi32(api.ApiHandler):
         );
         """
         hKey, lpValueName, lpReserved, lpType, lpData, lpcbData = argv
-        rv = windefs.ERROR_SUCCESS
 
         cw = self.get_char_width(ctx)
         value_name = ""
@@ -180,22 +179,9 @@ class AdvApi32(api.ApiHandler):
         if not key:
             return windefs.ERROR_INVALID_HANDLE
         val = emu.regman.read_value(key, value_name, cw, handle=hKey, buffer=lpData, size=length)
-        if val:
-            rv = self.write_value_data(val, cw, lpType, ctx.args["lpType"], lpData, lpcbData, length)
-
-        # For now, return an empty buffer
-        else:
-            output = b"\x00" * length
-            if lpData:
-                try:
-                    self.mem_write(lpData, output)
-                except Exception:
-                    return windefs.ERROR_INVALID_PARAMETER
-            if lpcbData:
-                self.write_dword(lpcbData, len(output))
-            rv = windefs.ERROR_SUCCESS
-
-        return rv
+        if not val:
+            return windefs.ERROR_FILE_NOT_FOUND
+        return self.write_value_data(val, cw, lpType, ctx.args["lpType"], lpData, lpcbData, length)
 
     @apihook("RegSetValueEx", argc=6, conv=_arch.CALL_CONV_STDCALL)
     def RegSetValueEx(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -2123,7 +2109,6 @@ class AdvApi32(api.ApiHandler):
         """
         lpSubKey: int | str
         hkey, lpSubKey, lpValue, dwFlags, pdwType, pvData, pcbData = argv
-        rv = windefs.ERROR_SUCCESS
 
         cw = self.get_char_width(ctx)
         if lpSubKey:
@@ -2149,19 +2134,10 @@ class AdvApi32(api.ApiHandler):
             if not hnd:
                 return windefs.ERROR_FILE_NOT_FOUND
             key = self.get_reg_key(hnd)
-        if key:
-            val = emu.regman.read_value(key, value_name, cw, handle=hnd, buffer=pvData, size=length)
-            if val:
-                rv = self.write_value_data(val, cw, pdwType, ctx.args["pdwType"], pvData, pcbData, length)
-
-            # For now, return an empty buffer
-            else:
-                output = b"\x00" * length
-                if pvData:
-                    self.mem_write(pvData, output)
-                rv = windefs.ERROR_SUCCESS
-
-        return rv
+        val = emu.regman.read_value(key, value_name, cw, handle=hnd, buffer=pvData, size=length)
+        if not val:
+            return windefs.ERROR_FILE_NOT_FOUND
+        return self.write_value_data(val, cw, pdwType, ctx.args["pdwType"], pvData, pcbData, length)
 
     @apihook("EnumServicesStatus", argc=8, conv=_arch.CALL_CONV_STDCALL)
     def EnumServicesStatus(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
