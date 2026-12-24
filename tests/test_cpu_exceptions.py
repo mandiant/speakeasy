@@ -376,6 +376,12 @@ def test_guard_page_raises_once_on_execute(config):
     assert [e.exception_code for e in run.events if e.event == "exception"] == [0x80000001]
 
 
+def test_no_access_page_raises_on_execute(config):
+    run, page, record = run_with_page(config, PAGE_NOACCESS, b"\xff\xd0")  # call rax
+    assert run.error is not None and run.error.type == "invalid_protect_fetch"
+    assert record == (STATUS_ACCESS_VIOLATION, page, 8, page)
+
+
 def test_guard_page_raises_on_execute_of_code_that_ran(config):
     before = (PAGE_EXECUTE_READ, b"\xff\xd0")  # call rax
     run, page, record = run_with_page(config, PAGE_EXECUTE_READ | PAGE_GUARD, b"\xff\xd0\xff\xd0", before=before)

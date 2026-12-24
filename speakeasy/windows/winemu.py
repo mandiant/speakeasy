@@ -3848,7 +3848,10 @@ class WindowsEmulator(BinaryEmulator):
                 return self._handle_invalid_read(emu, address, size, value)
 
             if access == common.INVAL_PERM_MEM_EXEC:
-                if address & ~(self.page_size - 1) in self.guard_pages:
+                region = self.get_mem_region(address)
+                guarded = address & ~(self.page_size - 1) in self.guard_pages
+                no_access = region is not None and region[2] == common.PERM_MEM_NONE
+                if guarded or (no_access and not self.is_kernel_mode):
                     return self._raise_protection_fault(address, "fetch")
                 return self._handle_prot_fetch(emu, address, size, value)
             if access == common.INVAL_PERM_MEM_READ and not self.is_kernel_mode:
