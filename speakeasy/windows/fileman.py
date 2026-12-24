@@ -379,10 +379,10 @@ class FileManager:
         return table.get(handle, FileMap)
 
     def get_full_path(self, path):
-        """Resolve a relative path against the current directory."""
+        """Resolve a relative path against the current directory of the current process."""
         if ntpath.isabs(path):
             return path
-        return ntpath.normpath(ntpath.join(self.config.process.current_dir, path))
+        return ntpath.normpath(ntpath.join(self.emu.get_cd(), path))
 
     def get_file_from_path(self, path):
         path = self.get_full_path(path)
@@ -402,7 +402,8 @@ class FileManager:
         """
         if not self.emulated_binname or not self.files:
             return False
-        if path.lower() != self.get_full_path(self.emulated_binname).lower():
+        image_path = ntpath.join(self.config.process.current_dir, self.emulated_binname)
+        if path.lower() != ntpath.normpath(image_path).lower():
             return False
         proc = self.emu.get_current_process()
         return proc is not None and (proc.path or "").lower() == self.files[0].path.lower()

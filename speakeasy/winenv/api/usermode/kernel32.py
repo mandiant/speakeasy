@@ -6301,7 +6301,7 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             cw = self.get_char_width(ctx)
             path_str = self.read_mem_string(lpPathName, cw)
             ctx.args["lpPathName"].display = path_str
-            emu.set_cd(path_str)
+            emu.set_cd(emu.get_file_manager().get_full_path(path_str))
 
         return True
 

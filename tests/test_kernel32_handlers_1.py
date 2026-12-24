@@ -1563,3 +1563,12 @@ def test_a_configured_pid_is_the_pid_of_the_process_everywhere(
         run = se.emu.curr_run
         assert run is not None
         assert [e.pid for e in run.events if isinstance(e, MemAllocEvent)] == [0x1F4]
+
+
+def test_a_relative_file_name_follows_set_current_directory(dll_emu: Speakeasy) -> None:
+    start_process(dll_emu)
+    call(dll_emu, "kernel32", "SetCurrentDirectoryA", [alloc(dll_emu, b"C:\\work\x00")])
+    call(dll_emu, "kernel32", "SetCurrentDirectoryA", [alloc(dll_emu, b"sub\x00")])
+    create_always = 2
+    call(dll_emu, "kernel32", "CreateFileA", [alloc(dll_emu, b"a.txt\x00"), 0x40000000, 0, 0, create_always, 0, 0])
+    assert dll_emu.emu.get_file_manager().does_file_exist("C:\\work\\sub\\a.txt")
