@@ -1351,16 +1351,21 @@ class AdvApi32(api.ApiHandler):
         );
         """
         lpSystemName, lpName, lpLuid = argv
-        rv = False
         cw = self.get_char_width(ctx)
+        name = ""
 
         if lpSystemName:
             ctx.args["lpSystemName"].display = self.read_mem_string(lpSystemName, cw)
         if lpName:
-            ctx.args["lpName"].display = self.read_mem_string(lpName, cw)
-            rv = True
+            name = self.read_mem_string(lpName, cw)
+            ctx.args["lpName"].display = name
 
-        return rv
+        for luid, privilege in enumerate(adv32defs.PRIVILEGE_NAMES, adv32defs.FIRST_PRIVILEGE_LUID):
+            if privilege.lower() == name.lower():
+                self.write_qword(lpLuid, luid)
+                return True
+        emu.set_last_error(windefs.ERROR_NO_SUCH_PRIVILEGE)
+        return False
 
     @apihook("AdjustTokenPrivileges", argc=6)
     def AdjustTokenPrivileges(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
