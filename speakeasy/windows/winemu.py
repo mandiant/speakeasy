@@ -1084,7 +1084,9 @@ class WindowsEmulator(BinaryEmulator):
             self.set_current_process(run.process_context)
         if run.thread:
             self.set_current_thread(run.thread)
-        elif not self.is_kernel_mode:
+        elif self.is_kernel_mode:
+            self.set_current_thread(None)
+        else:
             thread = objman.Thread(self, stack_base=self.stack_base)
             self.get_object_manager("thread registration").add_object(thread)
             if self.curr_process:
