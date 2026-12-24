@@ -115,7 +115,9 @@ class WininetRequest(WininetComponent):
         else:
             self.verb = verb.lower()
 
-        self.path: str = (objname or "").partition("#")[0].partition("?")[0]
+        path, mark, query = (objname or "").partition("#")[0].partition("?")
+        self.path: str = path
+        self.query: str = mark + query
 
         self.session: WininetSession = session
 
@@ -141,9 +143,14 @@ class WininetRequest(WininetComponent):
         # WINHTTP_FLAG_SECURE has the same value, so this test is also correct for WinHTTP requests
         return bool(self.flags & INTERNET_FLAGS.INTERNET_FLAG_SECURE)
 
+    def get_target(self) -> str:
+        """Get the path and the query of the request line. As in WinINet, the path starts with ``/``."""
+        slash = "" if self.path.startswith(("/", "*")) else "/"
+        return slash + self.path + self.query
+
     def format_http_request(self, headers=None):
         request_string = ""
-        action = f"{self.verb.upper()} {self.path} {self.ver.upper()}\n"
+        action = f"{self.verb.upper()} {self.get_target()} {self.ver.upper()}\n"
 
         request_string += action
         if headers:
