@@ -109,6 +109,8 @@ class HandlerState:
     scratch: int = 0
     # Address of the CONTEXT of the guest state that the handler interrupted, if the handler has no caller
     context: int = 0
+    # Address of the DISPATCHER_CONTEXT of the x64 unwind that the handler does
+    dispatcher_context: int = 0
 
 
 def start(emu, frame: GuestCallbackFrame, generator: GeneratorHandler) -> None:
@@ -227,15 +229,23 @@ def caller_context(emu):
     return ctx
 
 
-def unwind_frame(emu, ctx) -> None:
-    """Unwind ``ctx`` at ``GUEST_CALLBACK_RETURN_ADDR`` to the guest state that its frame interrupted."""
+def unwind_frame(emu, ctx) -> int:
+    """
+    Unwind ``ctx`` at ``GUEST_CALLBACK_RETURN_ADDR`` to the guest state that its frame interrupted.
+
+    If the handler of the frame does an unwind, return the address of its DISPATCHER_CONTEXT, else 0.
+    """
     frames = [f for f in emu.get_current_run().guest_callbacks if f.stack_pointer >= ctx.Rsp]
     # No frame has this return address, for example a guest copy on a corrupt stack. End the walk.
     if not frames:
         ctx.Rip = 0
-        return
+        return 0
     frame = min(frames, key=lambda f: f.stack_pointer)
+    if frame.handler is not None and frame.handler.dispatcher_context:
+        dispatcher_context: int = frame.handler.dispatcher_context
+        return dispatcher_context
     if frame.handler is not None and frame.handler.context:
         ctx.cast(emu.mem_read(frame.handler.context, ctx.sizeof()))
     else:
         ctx.Rip, ctx.Rsp = frame.return_address, frame.stack_pointer + emu.get_ptr_size()
+    return 0
