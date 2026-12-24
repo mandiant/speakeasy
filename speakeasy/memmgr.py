@@ -184,6 +184,7 @@ class MemoryManager:
         process: Any = None,
         dep: bool = True,
         protections: Sequence[RegionProtection] = (),
+        host_address: int | None = None,
     ) -> int:
         """
         Map memory and return its address.
@@ -196,6 +197,9 @@ class MemoryManager:
         same as from a ``mem_protect`` call for each part in order. This parameter is an optimization for Unicorn:
         a ``mem_protect`` call on a part of a mapped region splits the region, and a split costs much more than
         a map. So the emulator maps each region with its final protection, and does not split it later.
+
+        If ``host_address`` is set, a page-aligned map uses the memory of the host at this address. Two maps can use
+        the same memory. The caller keeps this memory while the map exists.
 
         Raises:
             OutOfMemoryError: if no free range fits below the address limit.
@@ -234,7 +238,12 @@ class MemoryManager:
             block_size = size
         mm = MemMap(base, size, tag, perms, flags, base, block_size, shared, process)
         for region in get_protection_regions(size, perms, protections):
-            self.emu_eng.mem_map(base + region.offset, region.size, perms=self.get_native_perms(region.perms, dep=dep))
+            self.emu_eng.mem_map(
+                base + region.offset,
+                region.size,
+                perms=self.get_native_perms(region.perms, dep=dep),
+                host_address=None if host_address is None else host_address + region.offset,
+            )
         self.maps.append(mm)
         self._hook_mem_map_dispatch(mm)
         return base

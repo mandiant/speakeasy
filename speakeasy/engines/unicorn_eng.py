@@ -260,11 +260,14 @@ class EmuEngine:
         # Unicorn skips the instruction when the last CPUID hook returns 1, so the values stay.
         return 1
 
-    def mem_map(self, base, size, perms=common.PERM_MEM_RWX):
-        """Map memory in the engine."""
+    def mem_map(self, base, size, perms=common.PERM_MEM_RWX, host_address=None):
+        """Map memory in the engine. If ``host_address`` is set, the range uses the memory of the host there."""
         assert self.emu is not None
         perm = self.perms.get(perms, uc.UC_PROT_ALL)
-        result = self.emu.mem_map(base, size, perm)
+        if host_address is None:
+            result = self.emu.mem_map(base, size, perm)
+        else:
+            result = self.emu.mem_map_ptr(base, size, perm, host_address)
         i = bisect.bisect_left(self._begins, base)
         self._regions.insert(i, (base, base + size - 1, perm))
         self._begins.insert(i, base)

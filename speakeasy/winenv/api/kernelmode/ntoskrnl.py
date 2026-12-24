@@ -3779,8 +3779,12 @@ class Ntoskrnl(api.ApiHandler):
         offset = int.from_bytes(self.mem_read(SectionOffset, 8), "little") if SectionOffset else 0
         size = self.read_ptr(ViewSize) if ViewSize else 0
         perms = self.win_perms_to_emu_perms(PageProtection)
+        is_copy = bool(
+            PageProtection & (PAGE_PROTECTION_FLAGS.PAGE_WRITECOPY | PAGE_PROTECTION_FLAGS.PAGE_EXECUTE_WRITECOPY)
+        )
+        address = self.read_ptr(BaseAddress)
         status, base, size = fman.map_view(
-            section, offset, size, self.read_ptr(BaseAddress), perms, "api.ZwMapViewOfSection", process
+            section, offset, size, address, perms, "api.ZwMapViewOfSection", process, is_copy=is_copy
         )
         if status != ddk.STATUS_SUCCESS:
             return status

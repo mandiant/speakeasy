@@ -3973,7 +3973,10 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             return 0
         offset = (offset_high << 32) | offset_low
         perms = self.map_view_access_to_emu_perms(access, mapping.prot)
-        status, base, _ = fman.map_view(mapping, offset, bytes_to_map, base_address, perms, "api.MapViewOfFile", None)
+        is_copy = access & (FILE_MAP_COPY | FILE_MAP_WRITE) == FILE_MAP_COPY
+        status, base, _ = fman.map_view(
+            mapping, offset, bytes_to_map, base_address, perms, "api.MapViewOfFile", None, is_copy=is_copy
+        )
         emu.set_last_error(MAP_VIEW_ERRORS[status])
         return base
 

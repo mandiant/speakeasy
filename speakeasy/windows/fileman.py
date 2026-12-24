@@ -7,6 +7,7 @@ import fnmatch
 import hashlib
 import io
 import logging
+import mmap
 import ntpath
 import os
 import shlex
@@ -91,6 +92,18 @@ def get_object_name_key(name):
     return name
 
 
+class SectionMemory:
+    """
+    The memory of a section on the host.
+
+    The shared views of the section use this memory, so each view shows the writes through the other views.
+    """
+
+    def __init__(self, size: int):
+        self.data: mmap.mmap = mmap.mmap(-1, size)
+        self.address: int = ct.addressof(ct.c_char.from_buffer(self.data))
+
+
 class FileMap:
     """Represents a memory mapped file."""
 
@@ -100,6 +113,7 @@ class FileMap:
         self.views: dict[int, MapView] = {}
         self.size: int = size
         self.prot: int = prot
+        self.memory: SectionMemory | None = None
 
     def add_view(self, base, offset, size, protect):
         view = MapView(base, offset, size, protect)
@@ -360,8 +374,33 @@ class FileManager:
                 return self.new_handle(fm)
         return None
 
+    def get_section_memory(self, mapping: FileMap) -> SectionMemory:
+        """
+        Get the memory of the section of a mapping, with the contents of its file.
+
+        Raises:
+            OSError: if the host does not have enough memory.
+            OverflowError: if the size is not possible on the host.
+        """
+        if mapping.memory is None:
+            page_size = self.emu.page_size
+            mapping.memory = SectionMemory(-(-mapping.size // page_size) * page_size)
+            if mapping.backed_file:
+                data = mapping.backed_file.get_contents()[: mapping.size]
+                mapping.memory.data[: len(data)] = data
+        return mapping.memory
+
     def map_view(
-        self, mapping: FileMap, offset: int, size: int, address: int, perms: int, tag: str, process: Process | None
+        self,
+        mapping: FileMap,
+        offset: int,
+        size: int,
+        address: int,
+        perms: int,
+        tag: str,
+        process: Process | None,
+        *,
+        is_copy: bool,
     ) -> tuple[int, int, int]:
         """
         Map a view of a mapping as ``NtMapViewOfSection`` does, and return the status, the base and the size.
@@ -369,41 +408,51 @@ class FileManager:
         The view starts at ``address``, or at any free address if ``address`` is 0. A size of 0 gives the rest of the
         section. A view of an image has the layout of the image in memory. All its pages are readable, writable and
         executable, whatever the section headers say.
+
+        A view of an image has its own memory. ``is_copy`` also gives the view its own memory, for a view that is
+        copy-on-write. The other views share the memory of the section.
         """
         if (offset | address) % ALLOCATION_GRANULARITY:
             return ddk.STATUS_MAPPED_ALIGNMENT, 0, 0
         f = mapping.backed_file
         data = b""
-        is_image = f is not None and bool(mapping.prot & PAGE_PROTECTION_FLAGS.SEC_IMAGE)
+        is_image = bool(f and mapping.prot & PAGE_PROTECTION_FLAGS.SEC_IMAGE)
         if not is_image:
             rest = mapping.size - offset
             if rest <= 0 or size > rest:
                 return ddk.STATUS_INVALID_VIEW_SIZE, 0, 0
             size = size or rest
-        if f:
-            data = f.get_contents()
-            if is_image:
-                pe = self.emu.load_pe(data=data)
+        memory = None
+        try:
+            if f and is_image:
+                pe = self.emu.load_pe(data=f.get_contents())
                 data, size, perms = pe.mapped_image, pe.image_size, common.PERM_MEM_RWX
             else:
-                data = data[offset : offset + size]
-            tag += "." + ntpath.basename(f.path).replace(".", "_")
-
-        try:
+                memory = self.get_section_memory(mapping)
+                if is_copy:
+                    data = memory.data[offset : offset + size]
+                    memory = None
             if address:
                 base, size = self.emu.get_valid_ranges(size, address)
             else:
                 base, size = self.emu.get_valid_ranges(size, alignment=ALLOCATION_GRANULARITY)
-        except OutOfMemoryError:
+        except (OutOfMemoryError, OSError, OverflowError):
             return ddk.STATUS_NO_MEMORY, 0, 0
         if address and base != address and self.emu.has_address_conflict(process, address, size):
             return ddk.STATUS_CONFLICTING_ADDRESSES, 0, 0
 
-        self.emu.mem_map(size, base=base, perms=perms, tag=tag, shared=not is_image, process=process)
+        if f:
+            tag += "." + ntpath.basename(f.path).replace(".", "_")
+        self.emu.mem_map(
+            size,
+            base=base,
+            perms=perms,
+            tag=tag,
+            shared=memory is not None,
+            process=process,
+            host_address=memory.address + offset if memory else None,
+        )
         self.emu.mem_write(base, data)
-        for view in mapping.views.values():
-            if view.size == size and view.offset == offset:
-                self.emu.mem_write(base, self.emu.mem_read(view.base, size))
         mapping.add_view(base, offset, size, perms)
         return ddk.STATUS_SUCCESS, base, size
 
