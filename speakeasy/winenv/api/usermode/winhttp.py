@@ -30,6 +30,14 @@ class WinHttp(api.ApiHandler):
 
         self.netman: netman.NetworkManager = emu.get_network_manager()
 
+    def _read_string_array(self, address: int) -> list[str]:
+        """Read the strings of an array of string pointers that ends with NULL."""
+        strings = []
+        while string := self.read_ptr(address):
+            strings.append(self.read_wide_string(string))
+            address += self.get_ptr_size()
+        return strings
+
     @apihook("WinHttpOpen", argc=5, conv=_arch.CALL_CONV_STDCALL)
     def WinHttpOpen(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
         """
@@ -106,7 +114,6 @@ class WinHttp(api.ApiHandler):
         pwszObjectName: int | str
         pwszVersion: int | str
         pwszReferrer: int | str
-        ppwszAcceptTypes: int | str
         hConnect, pwszVerb, pwszObjectName, pwszVersion, pwszReferrer, ppwszAcceptTypes, dwFlags = argv
 
         if pwszVerb:
@@ -122,8 +129,7 @@ class WinHttp(api.ApiHandler):
             pwszReferrer = self.read_mem_string(pwszReferrer, 2)
             ctx.args["pwszReferrer"].display = pwszReferrer
         if ppwszAcceptTypes:
-            ppwszAcceptTypes = self.read_mem_string(ppwszAcceptTypes, 2)
-            ctx.args["ppwszAcceptTypes"].display = ppwszAcceptTypes
+            ctx.args["ppwszAcceptTypes"].display = ", ".join(self._read_string_array(ppwszAcceptTypes))
 
         ctx.args["dwFlags"].display = decode(WINHTTP_OPEN_REQUEST_FLAGS, dwFlags)
 
