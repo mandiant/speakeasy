@@ -1780,7 +1780,7 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             i += 1
             if esc in "123456789" and not ignore:
                 number = int(esc)
-                if text[i : i + 1].isdigit():
+                if text[i : i + 1] in tuple("0123456789"):
                     number = number * 10 + int(text[i])
                     i += 1
                 spec = "s"
