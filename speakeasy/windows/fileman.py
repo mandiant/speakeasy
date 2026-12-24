@@ -13,6 +13,7 @@ import shlex
 from typing import TYPE_CHECKING, Any
 
 import speakeasy.winenv.defs.windows.windows as windefs
+from speakeasy import common
 from speakeasy.config import ByteFillConfig, FileEntry, FileEntryFullPath, FilesystemConfig, SpeakeasyConfig
 from speakeasy.errors import FileSystemEmuError, OutOfMemoryError
 from speakeasy.memmgr import ALLOCATION_GRANULARITY
@@ -362,8 +363,8 @@ class FileManager:
         Map a view of a mapping as ``NtMapViewOfSection`` does, and return the status, the base and the size.
 
         The view starts at ``address``, or at any free address if ``address`` is 0. A size of 0 gives the rest of the
-        section. A view of an image has the layout of the image in memory. If memory of the caller takes the range of
-        a view in another process, the view moves, as an allocation does.
+        section. A view of an image has the layout of the image in memory. All its pages are readable, writable and
+        executable, whatever the section headers say.
         """
         f = mapping.backed_file
         data = b""
@@ -371,7 +372,7 @@ class FileManager:
             data = f.get_contents()
             if mapping.prot & PAGE_PROTECTION_FLAGS.SEC_IMAGE:
                 pe = self.emu.load_pe(data=data)
-                data, size = pe.mapped_image, pe.image_size
+                data, size, perms = pe.mapped_image, pe.image_size, common.PERM_MEM_RWX
             else:
                 data = data[offset : offset + size if size else None]
                 size = len(data)

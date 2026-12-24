@@ -14,7 +14,7 @@ import speakeasy.winenv.arch as _arch
 import speakeasy.winenv.defs.nt.ntoskrnl as ntos
 import speakeasy.winenv.defs.registry.reg as regdefs
 import speakeasy.winenv.defs.windows.windows as windefs
-from speakeasy.errors import ApiEmuError
+from speakeasy.errors import ApiEmuError, WindowsEmuError
 from speakeasy.profiler_events import EventType
 from speakeasy.report import ErrorType, RunType
 from speakeasy.windows import objman, seh
@@ -3680,7 +3680,14 @@ class Ntoskrnl(api.ApiHandler):
         if MaximumSize:
             size = self.mem_read(MaximumSize, 8)
             size = int.from_bytes(size, "little")
-        hmap = fm.file_create_mapping(FileHandle, name, size, SectionPageProtection)
+        protect = (SectionPageProtection | AllocationAttributes) & 0xFFFFFFFF
+        f = fm.get_file(FileHandle)
+        if f and protect & PAGE_PROTECTION_FLAGS.SEC_IMAGE:
+            try:
+                emu.load_pe(data=f.get_contents())
+            except WindowsEmuError:
+                return ddk.STATUS_INVALID_IMAGE_FORMAT
+        hmap = fm.file_create_mapping(FileHandle, name, size, protect)
         if hmap is None:
             return ddk.STATUS_INVALID_HANDLE
         self.write_ptr(SectionHandle, hmap)
