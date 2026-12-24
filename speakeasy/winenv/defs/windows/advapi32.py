@@ -139,6 +139,62 @@ EMULATED_SERVICES = (
     ("seclogon", "Secondary Logon", _SHARE_PROCESS, _STOPPED),
 )
 
+# Other services that Windows installs, in lower case. EnumServicesStatus does not report them.
+OTHER_WINDOWS_SERVICES = frozenset(
+    (
+        "appidsvc",
+        "appinfo",
+        "audiosrv",
+        "bfe",
+        "bits",
+        "browser",
+        "cryptsvc",
+        "dcomlaunch",
+        "diagtrack",
+        "dps",
+        "gpsvc",
+        "ikeext",
+        "iphlpsvc",
+        "lmhosts",
+        "mpssvc",
+        "msiserver",
+        "netlogon",
+        "netman",
+        "netprofm",
+        "nlasvc",
+        "nsi",
+        "plugplay",
+        "policyagent",
+        "power",
+        "profsvc",
+        "rasman",
+        "rpceptmapper",
+        "rpcss",
+        "samss",
+        "sdrsvc",
+        "sens",
+        "sharedaccess",
+        "shellhwdetection",
+        "spooler",
+        "ssdpsrv",
+        "swprv",
+        "sysmain",
+        "termservice",
+        "themes",
+        "trustedinstaller",
+        "upnphost",
+        "vss",
+        "w32time",
+        "wbengine",
+        "wersvc",
+        "windefend",
+        "winhttpautoproxysvc",
+        "wscsvc",
+        "wsearch",
+        "wuauserv",
+    )
+)
+
 
 class SERVICE_TABLE_ENTRY(EmuStruct):
     lpServiceName: Annotated[int, Ptr]

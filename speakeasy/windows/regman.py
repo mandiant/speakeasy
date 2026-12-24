@@ -141,8 +141,14 @@ class RegKey:
         return self.path
 
     def create_value(self, name, val_type, value):
-        val = RegValue(name, val_type, value)
-        self.values.append(val)
+        """Set a value, and create it when the key does not have it."""
+        val = self.get_value(name)
+        if val:
+            val.type = val_type
+            val.data = val.normalize_value(val_type, value)
+        else:
+            val = RegValue(name, val_type, value)
+            self.values.append(val)
         return val
 
     def get_values(self):
@@ -397,12 +403,7 @@ class RegistryManager:
 
         ``raw`` is the data as the caller gives it, for the event.
         """
-        val = key.get_value(name)
-        if val:
-            val.type = val_type
-            val.data = val.normalize_value(val_type, data)
-        else:
-            val = key.create_value(name, val_type, data)
+        val = key.create_value(name, val_type, data)
         self.record_event(
             key.get_path(),
             EventType.REG_WRITE_VALUE,

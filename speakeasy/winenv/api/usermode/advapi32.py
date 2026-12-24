@@ -750,6 +750,20 @@ class AdvApi32(api.ApiHandler):
 
         return hScm
 
+    def get_service_key_path(self, name: str) -> str:
+        return f"HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\{name}"
+
+    def is_service_installed(self, emu: "Win32Emulator", name: str) -> bool:
+        """Tell if a service is a usual service of Windows or has an ImagePath in the registry."""
+        path = self.get_service_key_path(name)
+        if path.lower() in emu.regman.deleted_paths:
+            return False
+        names = {service[0].lower() for service in adv32defs.EMULATED_SERVICES} | adv32defs.OTHER_WINDOWS_SERVICES
+        if name.lower() in names:
+            return True
+        key = emu.regman.get_key_from_path(path) or emu.regman.get_key_from_config(path)
+        return key is not None and key.get_value("ImagePath") is not None
+
     @apihook("CreateService", argc=13)
     def CreateService(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
         """
@@ -799,7 +813,10 @@ class AdvApi32(api.ApiHandler):
             ctx.args["lpBinaryPathName"].display = _bpname
 
         if lpServiceName:
-            key = emu.regman.create_key(f"HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\{_sname}")
+            if self.is_service_installed(emu, _sname):
+                emu.set_last_error(windefs.ERROR_SERVICE_EXISTS)
+                return 0
+            key = emu.regman.create_key(self.get_service_key_path(_sname))
             key.create_value("Type", REG_VALUE_TYPE.REG_DWORD, dwServiceType)
             key.create_value("Start", REG_VALUE_TYPE.REG_DWORD, dwStartType)
             key.create_value("ErrorControl", REG_VALUE_TYPE.REG_DWORD, dwErrorControl)
