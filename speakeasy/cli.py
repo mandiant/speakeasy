@@ -17,7 +17,13 @@ from rich.console import Console
 from rich.logging import RichHandler
 
 from speakeasy import Speakeasy
-from speakeasy.cli_config import add_config_cli_arguments, get_active_config, get_config_cli_field_specs
+from speakeasy.cli_config import (
+    add_config_cli_arguments,
+    get_active_config,
+    get_config_cli_field_specs,
+    parse_cli_offset,
+    parse_cli_port,
+)
 from speakeasy.config import SpeakeasyConfig
 from speakeasy.version import __version__
 
@@ -26,6 +32,8 @@ from speakeasy.version import __version__
 logger = logging.getLogger("speakeasy.cli")
 
 CHILD_EXIT_GRACE = 5
+# Seconds that the child has for its start and the load of the input, which limits.total_time does not count.
+CHILD_START_GRACE = 10
 # The wait for a result checks at this interval if the child still runs. A child sends its result before it
 # exits, so a short wait after its exit gets the result.
 CHILD_POLL_INTERVAL = 0.1
@@ -258,7 +266,8 @@ def run_main(parser: argparse.ArgumentParser, args: argparse.Namespace, config_s
     # The CLI limit stops a child process that hangs in Python code, so it must not stop the child before the
     # emulator limits do. limits.per_run_time applies to each run and the queue can hold any number of runs, so only
     # limits.total_time bounds all runs. When it is 0, the CLI does not stop the child.
-    wall_limit = validated.limits.total_time
+    total_time = validated.limits.total_time
+    wall_limit = total_time + CHILD_START_GRACE if total_time else 0
 
     if target and not os.path.isfile(target):
         parser.error(f"Target file not found: {target}")
@@ -387,7 +396,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument(
         "--raw-offset",
-        type=lambda s: int(s, 0),
+        type=parse_cli_offset,
         default=0,
         required=False,
         dest="raw_offset",
@@ -396,7 +405,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument(
         "--entry-point",
-        type=lambda s: int(s, 0),
+        type=parse_cli_offset,
         default=None,
         required=False,
         dest="entry_point",
@@ -457,7 +466,7 @@ def main(argv: list[str] | None = None) -> None:
         action="store",
         dest="gdb_port",
         metavar="PORT",
-        type=int,
+        type=parse_cli_port,
         default=1234,
         required=False,
         help="Port on which the GDB server listens (default: 1234)",

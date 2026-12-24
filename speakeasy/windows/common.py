@@ -28,7 +28,16 @@ GDT_FLAGS = Enum()
 GDT_FLAGS.Ring3 = 0x3
 GDT_FLAGS.Ring0 = 0
 
-DEFAULT_LOAD_ADDR = 0x40000
+# The data directories that the loaders read from the attributes of _PeParser.
+PARSED_DATA_DIRECTORIES = [
+    pefile.DIRECTORY_ENTRY[name]
+    for name in (
+        "IMAGE_DIRECTORY_ENTRY_IMPORT",
+        "IMAGE_DIRECTORY_ENTRY_RESOURCE",
+        "IMAGE_DIRECTORY_ENTRY_BASERELOC",
+        "IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT",
+    )
+]
 
 # The machine setup allocates memory from this base, so that the input image can use its preferred base.
 # On x86, the container image must fit between this base and TEB_ADDRESS_X86.
@@ -171,15 +180,21 @@ def normalize_dll_name(name: str) -> str:
     return get_dll_hosts(name)[0]
 
 
+# Windows does not load an image of this size or more. The name is from the Windows Research Kernel.
+MM_SIZE_OF_LARGEST_IMAGE = 0x77000000
+
+
 class _PeParser(pefile.PE):
-    """A pefile PE with the mapped image and the imports that the loaders read."""
+    """
+    A pefile PE with the mapped image and the imports that the loaders read.
 
-    def __init__(self, path=None, data=None, emu_path="", fast_load=False):
-        super().__init__(name=path, data=data, fast_load=fast_load)
+    The parser reads only the data directories that the loaders use, because pefile raises AttributeError for some
+    valid load config directories and for some truncated debug directories.
+    """
 
-        if self.OPTIONAL_HEADER.ImageBase == 0:
-            self.relocate_image(DEFAULT_LOAD_ADDR)
-            super().__init__(name=None, data=self.write())
+    def __init__(self, path=None, data=None, emu_path=""):
+        super().__init__(name=path, data=data, fast_load=True)
+        self.parse_data_directories(directories=PARSED_DATA_DIRECTORIES)
 
         self.file_size: int = 0
         self.base: int = self.OPTIONAL_HEADER.ImageBase
@@ -188,6 +203,8 @@ class _PeParser(pefile.PE):
         # Windows rounds SizeOfImage up to SectionAlignment, and a section can end in the rounded part.
         alignment = self.OPTIONAL_HEADER.SectionAlignment or 1
         self.image_size: int = -(-self.OPTIONAL_HEADER.SizeOfImage // alignment) * alignment
+        if self.image_size >= MM_SIZE_OF_LARGEST_IMAGE:
+            raise pefile.PEFormatError(f"image size {self.image_size:#x} is larger than Windows loads")
         self.mapped_image: bytes = self.get_mapped_image()
         self.ep: int = self.OPTIONAL_HEADER.AddressOfEntryPoint
         self.stack_commit: int = self.OPTIONAL_HEADER.SizeOfStackCommit
@@ -259,7 +276,9 @@ class _PeParser(pefile.PE):
             if system_DLLs.intersection([imp.dll.lower() for imp in self.DIRECTORY_ENTRY_IMPORT]):
                 return True
 
-        if self.OPTIONAL_HEADER.Subsystem == pefile.SUBSYSTEM_TYPE["IMAGE_SUBSYSTEM_NATIVE"] and self.ep == 0:
+        # pefile calls this method while it parses the sections, before __init__ sets ep.
+        is_native = self.OPTIONAL_HEADER.Subsystem == pefile.SUBSYSTEM_TYPE["IMAGE_SUBSYSTEM_NATIVE"]
+        if is_native and self.OPTIONAL_HEADER.AddressOfEntryPoint == 0:
             return True
 
     def is_dotnet(self):
@@ -291,7 +310,7 @@ class _PeParser(pefile.PE):
                 continue
             offset = self.adjust_PointerToRawData(section.PointerToRawData)
             address = self.adjust_SectionAlignment(section.VirtualAddress, alignment, file_alignment)
-            if offset > len(data) or address >= 0xF0000000:
+            if offset > len(data) or address >= self.image_size:
                 continue
             if address > len(mapped):
                 mapped.extend(bytes(address - len(mapped)))

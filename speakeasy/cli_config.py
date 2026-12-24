@@ -302,6 +302,31 @@ def parse_cli_int(raw: str) -> int:
         raise argparse.ArgumentTypeError(f"invalid int value: {raw!r}") from None
 
 
+def parse_cli_offset(raw: str) -> int:
+    """
+    Parse an int of :func:`parse_cli_int` that is an offset or an RVA.
+
+    Raises:
+        argparse.ArgumentTypeError: if the text is not an int, or the int is negative.
+    """
+    value = parse_cli_int(raw)
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"must not be negative: {raw}")
+    return value
+
+
+def parse_cli_port(raw: str) -> int:
+    """
+    Parse a decimal TCP port.
+
+    Raises:
+        argparse.ArgumentTypeError: if the text is not a port from 1 to 65535.
+    """
+    if not raw.isdecimal() or not 1 <= int(raw) <= 65535:
+        raise argparse.ArgumentTypeError(f"must be a port from 1 to 65535: {raw}")
+    return int(raw)
+
+
 def parse_cli_mapping_entry(raw: str) -> tuple[str, str]:
     if "=" not in raw:
         raise argparse.ArgumentTypeError(f"Invalid mapping {raw!r}; expected KEY=VALUE")

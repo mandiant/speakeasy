@@ -340,6 +340,16 @@ def test_lenient_malformed_forwarder_preserves_valid_exports(caplog):
     assert _warned(caplog)
 
 
+def test_export_name_longer_than_the_pefile_limit_is_complete(load_test_bin):
+    image = PeLoader(
+        data=load_test_bin("0e718f955bbb13241e50cd6be867f0bc9674d4ae38dbd71803718420d23b309a.dll.xz")
+    ).make_image()
+    longest = max((e.name for e in image.exports.entries if e.name), key=len)
+    assert len(longest) > pefile.MAX_SYMBOL_NAME_LENGTH
+    assert longest.startswith("?GetEnvironmentSettings@TestExecution@WEX@@")
+    assert longest.endswith("@@std@@@2@@4@@Z")
+
+
 @pytest.mark.parametrize("mode", ["user", "kernel", "dependency"])
 def test_guest_loaders_accept_malformed_optional_inventory(mode, config, tmp_path):
     pe = pefile.PE(data=image_bytes(build([])))
