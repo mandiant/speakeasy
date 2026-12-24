@@ -4476,13 +4476,7 @@ class WindowsEmulator(BinaryEmulator):
             ecx = self.reg_read(_arch.X86_REG_ECX)
             # __security_init_cookie raises FAST_FAIL_GS_COOKIE_INIT (6). Return to its caller.
             if ecx == 6:
-
-                def _tmp_hook(emu, addr, size):
-                    ret = self.pop_stack()
-                    self.set_pc(ret)
-                    hook.disable()
-
-                hook = self.add_code_hook(cb=_tmp_hook)
+                self.set_pc(self.pop_stack())
                 return True
 
         pc = cpu_exceptions.get_interrupt_instruction(intnum, pc, code_bytes)
