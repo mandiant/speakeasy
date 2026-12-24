@@ -2504,12 +2504,17 @@ class WindowsEmulator(BinaryEmulator):
         return hnd, thread
 
     def get_process_threads(self, proc: objman.Process) -> list[objman.Thread]:
-        """Get the main thread of proc and the threads of its queued and suspended runs."""
+        """
+        Get the main thread of proc and the threads of its queued and suspended runs.
+
+        The result does not have the threads of pending APCs, which wait for the resume of another thread.
+        """
         threads = list(proc.threads)
         for run in [*self.run_queue, *self.suspended_runs]:
             if run.thread and run.process_context is proc and run.thread not in threads:
                 threads.append(run.thread)
-        return threads
+        pending = [apc for thread in threads for apc in thread.pending_apcs]
+        return [thread for thread in threads if thread not in pending]
 
     def suspend_thread(self, thread: objman.Thread) -> int:
         """
@@ -2539,26 +2544,53 @@ class WindowsEmulator(BinaryEmulator):
             self._start_resumed_thread(thread)
         return count
 
+    def queue_apc(self, thread: objman.Thread, address: int, *parameters: int) -> bool:
+        """
+        Add a run for an APC of thread. Return False if the queue has max_runs runs.
+
+        The APC runs as a new thread in the process of thread, and not when thread waits. The APC of a suspended
+        thread runs after the resume of the thread, before the thread.
+        """
+        is_suspended = thread is not self.get_current_thread() and thread.suspend_count > 0
+        _, apc = self.create_thread(address, parameters[0], thread.process, name="apc", is_suspended=is_suspended)
+        if apc is None:
+            return False
+        runs = self.suspended_runs if is_suspended else self.run_queue
+        runs[-1].args = parameters
+        if is_suspended:
+            # The run waits for the resume of thread and not for a resume of its own thread.
+            apc.suspend_count = 0
+            thread.pending_apcs.append(apc)
+        return True
+
     def terminate_thread(self, thread: objman.Thread, exit_code: int) -> None:
         """
-        Set the exit code of thread, and remove its suspended run. A thread that ended keeps its exit code.
+        Set the exit code of thread, and remove its suspended run and pending APCs.
 
-        If thread is the current thread, its run ends. The queued run of another thread stays, because on Windows
-        such a thread runs from its creation and not only after the current run.
+        A thread that ended keeps its exit code. If thread is the current thread, its run ends. The queued run of
+        another thread stays, because on Windows such a thread runs from its creation and not only after the current
+        run.
         """
         if thread.exit_code is None:
             thread.exit_code = exit_code
         if thread is self.get_current_thread():
             self.end_run()
-        self.suspended_runs = [run for run in self.suspended_runs if run.thread is not thread]
+        ended = [thread, *thread.pending_apcs]
+        thread.pending_apcs = []
+        self.suspended_runs = [run for run in self.suspended_runs if run.thread not in ended]
 
     def _start_resumed_thread(self, thread):
         """
-        Move the suspended run of thread to the queue. The run starts with the thread context.
+        Move the runs of the pending APCs of thread and the suspended run of thread to the queue.
 
-        If thread has no suspended run and belongs to a child process that the guest changed, add a run at the start
-        address of the thread context. Leave an unchanged child for child emulation.
+        The run of thread starts with the thread context. If thread has no suspended run and belongs to a child
+        process that the guest changed, add a run at the start address of the thread context. Leave an unchanged child
+        for child emulation.
         """
+        self.run_queue.extend(run for run in self.suspended_runs if run.thread in thread.pending_apcs)
+        self.suspended_runs = [run for run in self.suspended_runs if run.thread not in thread.pending_apcs]
+        thread.pending_apcs = []
+
         context = thread.get_context()
         for r in self.suspended_runs:
             if r.thread == thread:

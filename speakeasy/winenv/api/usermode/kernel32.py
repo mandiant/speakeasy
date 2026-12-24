@@ -6740,8 +6740,11 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         );
         """
         pfnAPC, hThread, dwData = argv
-        self.create_thread(pfnAPC, dwData, 0, name="apc")
-        return 1
+        thread = emu.get_handle_table().get(hThread, objman.Thread)
+        if not thread:
+            emu.set_last_error(windefs.ERROR_INVALID_HANDLE)
+            return 0
+        return int(emu.queue_apc(thread, pfnAPC, dwData))
 
     @apihook("DuplicateHandle", argc=7)
     def DuplicateHandle(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
