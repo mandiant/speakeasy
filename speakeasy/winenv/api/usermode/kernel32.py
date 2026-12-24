@@ -4,9 +4,11 @@ import ctypes as ct
 import datetime
 import ntpath
 import os
+import re
 import string
 import struct
 import zlib
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 import speakeasy.windows.common as winemu
@@ -174,6 +176,57 @@ def get_raw_smbios_data() -> bytes:
     end = get_smbios_structure(127, 0xFFFF, b"", [])
     tables = bios + system + caches + end
     return struct.pack("<BBBBI", 0, 3, 3, 0, len(tables)) + tables
+
+
+# Text in quotes, in which two quotes are one quote, or a run of one letter.
+TIME_FORMAT_PART = re.compile(r"'((?:''|[^'])*)'?|([A-Za-z])\2*")
+
+
+def render_time_format(fmt: str, render_picture: Callable[[str, int], str | None]) -> str:
+    """
+    Replace the pictures of a GetDateFormat or GetTimeFormat format, and remove the quotes around text.
+
+    ``render_picture`` gets the letter of a picture and the number of letters. It returns None if they are text.
+    """
+
+    def render_part(match: re.Match[str]) -> str:
+        quoted, letter = match.groups()
+        if quoted is not None:
+            return quoted.replace("''", "'")
+        text = render_picture(letter, len(match[0]))
+        return match[0] if text is None else text
+
+    return TIME_FORMAT_PART.sub(render_part, fmt)
+
+
+def render_date_picture(date: datetime.date, letter: str, count: int) -> str | None:
+    """
+    Render a day, month or year picture of a GetDateFormat format in en-US.
+
+    Return None for another letter, which includes the era picture (g).
+    """
+    match letter:
+        case "d" if count > 2:
+            return date.strftime("%a" if count == 3 else "%A")
+        case "M" if count > 2:
+            return date.strftime("%b" if count == 3 else "%B")
+        case "y" if count > 2:
+            return str(date.year)
+        case "d" | "M" | "y":
+            number = {"d": date.day, "M": date.month, "y": date.year % 100}[letter]
+            return f"{number:0{count}}"
+    return None
+
+
+def render_time_picture(time: datetime.time, letter: str, count: int) -> str | None:
+    """Render a picture of a GetTimeFormat format in en-US. Return None if the letter is not a picture."""
+    match letter:
+        case "t":
+            return ("AM" if time.hour < 12 else "PM")[:count]
+        case "h" | "H" | "m" | "s":
+            number = {"h": time.hour % 12 or 12, "H": time.hour, "m": time.minute, "s": time.second}[letter]
+            return f"{number:0{min(count, 2)}}"
+    return None
 
 
 def is_same_res_identifier(a: int | str, b: int | str) -> bool:
@@ -7393,13 +7446,6 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             # Using this as default; TODO: use proper string based on locale
             date_format = "MM/dd/yyyy"
 
-        # Working from example "ddd, dd MMM yyyy "; TODO: expand this
-        date_format = date_format.replace("ddd", "%a")
-        date_format = date_format.replace("dd", "%d")
-        date_format = date_format.replace("MMM", "%b")
-        date_format = date_format.replace("MM", "%m")
-        date_format = date_format.replace("yyyy", "%Y")
-
         try:
             if lpDate:
                 sys_time = self.k32types.SYSTEMTIME(emu.get_ptr_size())
@@ -7407,10 +7453,10 @@ class Kernel32(ExceptionApis, api.ApiHandler):
                 date = datetime.date(sys_time.wYear, sys_time.wMonth, sys_time.wDay)
             else:
                 date = self.get_local_time().date()
-            date_str = date.strftime(date_format)
         except Exception:
             emu.set_last_error(windefs.ERROR_INVALID_PARAMETER)
             return 0
+        date_str = render_time_format(date_format, lambda letter, count: render_date_picture(date, letter, count))
 
         if cchDate == 0:
             return len(date_str) + 1
@@ -7512,12 +7558,6 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             # Using this as default; TODO: use proper string based on locale
             time_format = "hh:mm:ss"
 
-        # Working from "hh:mm:ss"; TODO: expand this
-        time_format = time_format.replace("hh", "%I")
-        time_format = time_format.replace("HH", "%H")
-        time_format = time_format.replace("mm", "%M")
-        time_format = time_format.replace("ss", "%S")
-
         try:
             if lpTime:
                 sys_time = self.k32types.SYSTEMTIME(emu.get_ptr_size())
@@ -7525,10 +7565,10 @@ class Kernel32(ExceptionApis, api.ApiHandler):
                 t = datetime.time(hour=sys_time.wHour, minute=sys_time.wMinute, second=sys_time.wSecond)
             else:
                 t = self.get_local_time().time()
-            time_str = t.strftime(time_format)
         except Exception:
             emu.set_last_error(windefs.ERROR_INVALID_PARAMETER)
             return 0
+        time_str = render_time_format(time_format, lambda letter, count: render_time_picture(t, letter, count))
 
         if cchTime == 0:
             return len(time_str) + 1
