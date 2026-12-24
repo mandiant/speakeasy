@@ -365,7 +365,7 @@ def scan_c_format(text: bytes, fmt: bytes, ptr_size: int) -> tuple[list[bytes], 
             continue
         m = SCANF_SPEC.match(fmt, i) if fmt[i : i + 1] == b"%" else None
         if m is None or m.group(4) == b"%":
-            literal = fmt[i + 1] if m else fmt[i]
+            literal = ord("%") if m else fmt[i]
             if m:
                 pos = len(text) - len(text[pos:].lstrip(SCANF_SPACE))
             if pos >= len(text):
