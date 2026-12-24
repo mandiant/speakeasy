@@ -3898,9 +3898,6 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             DWORD dwMaximumSizeLow,
             LPCTSTR lpName
         );
-
-        Speakeasy does not look up a named mapping that exists. Each call makes a new mapping and sets the last
-        error to ERROR_SUCCESS, never to ERROR_ALREADY_EXISTS.
         """
         hFile, lpFileMappingAttributes, flProtect, dwMaximumSizeHigh, dwMaximumSizeLow, lpName = argv
 
@@ -3913,6 +3910,10 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         if lpName:
             name = self.read_mem_string(lpName, cw)
             ctx.args["lpName"].display = name
+            hmap = emu.get_file_manager().open_mapping(name)
+            if hmap is not None:
+                emu.set_last_error(windefs.ERROR_ALREADY_EXISTS)
+                return hmap
 
         f = None
         if hFile and ct.c_int32(hFile).value != windefs.INVALID_HANDLE_VALUE:

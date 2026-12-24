@@ -3675,6 +3675,14 @@ class Ntoskrnl(api.ApiHandler):
             if oa.ObjectName:
                 name = self.read_unicode_string(oa.ObjectName)
                 ctx.args["ObjectAttributes"].display = name
+                hmap = fm.open_mapping(name)
+                if hmap is not None:
+                    if not oa.Attributes & ddk.OBJ_OPENIF:
+                        emu.get_handle_table().close(hmap)
+                        return ddk.STATUS_OBJECT_NAME_COLLISION
+                    self.write_ptr(SectionHandle, hmap)
+                    ctx.args["SectionHandle"].display = hex(hmap)
+                    return ddk.STATUS_OBJECT_NAME_EXISTS
 
         size = 0
         if MaximumSize:

@@ -119,6 +119,7 @@ class FileMap:
         self.size: int = size
         self.prot: int = prot
         self.memory: SectionMemory | None = None
+        self.ref_cnt: int = 0
 
     def add_view(self, base, offset, size, protect):
         view = MapView(base, offset, size, protect)
@@ -408,7 +409,8 @@ class FileManager:
         """Open a new handle to the named file mapping, or return None when no mapping has the name."""
         key = get_object_name_key(name)
         for fm in self.mappings:
-            if fm.name and get_object_name_key(fm.name) == key:
+            # A mapping exists on Windows until its last handle closes and its last view is unmapped.
+            if fm.name and get_object_name_key(fm.name) == key and (fm.ref_cnt or fm.views):
                 return self.new_handle(fm)
         return None
 
