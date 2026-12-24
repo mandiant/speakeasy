@@ -49,8 +49,10 @@ class Iphlpapi(api.ApiHandler):
         for index, adapter in enumerate(adapters):
             adapter_info = self.iphlpapi_types.IP_ADAPTER_INFO(emu.get_ptr_size())
 
-            adapter_info.AdapterName = encode_ansi(adapter.name or "")
-            adapter_info.Description = encode_ansi(adapter.description or "")
+            name = encode_ansi(adapter.name or "")
+            description = encode_ansi(adapter.description or "")
+            adapter_info.AdapterName = name[: iphlpapi_types.MAX_ADAPTER_NAME_LENGTH]
+            adapter_info.Description = description[: iphlpapi_types.MAX_ADAPTER_DESCRIPTION_LENGTH]
             adapter_info.AddressLength = 6
             adapter_info.Address = binascii.unhexlify((adapter.mac_address or "00-00-00-00-00-00").replace("-", ""))
             adapter_info.Type = iphlpapi_types.get_adapter_type(adapter.type)
