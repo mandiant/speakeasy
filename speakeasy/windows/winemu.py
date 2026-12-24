@@ -1454,12 +1454,15 @@ class WindowsEmulator(BinaryEmulator):
         """
         Stop origin_run after Unicorn stopped with no native exit.
 
-        If a limit is reached, stop at the limit. Otherwise, end the run with an ``engine_stopped`` error, if the run is
-        not complete and no debugger is attached.
+        If a limit is reached, stop at the limit. If the exit event is set, ``_finish_current_run_execution`` ends the
+        run. Otherwise, end the run with an ``engine_stopped`` error, if the run is not complete and no debugger is
+        attached.
         """
         reached = limits.get_reached_limit()
         if reached is not None:
             self._stop_at_limit(reached, limits, origin_run, debugger)
+        elif self.exit_event is not None and self.exit_event.is_set():
+            return
         elif debugger is None and not self.is_run_complete:
             logger.error("0x%x: Emulation engine stopped", self.get_pc())
             origin_run.error = self.get_error_info(ErrorType.ENGINE_STOPPED, self.get_pc())

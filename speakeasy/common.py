@@ -120,7 +120,7 @@ class Hook:
         try:
             if self.enabled:
                 if self.emu.exit_event and self.emu.exit_event.is_set():
-                    self.emu.stop()
+                    self.emu_eng.stop()
                     return False
                 return self.cb(self.emu, addr, size)
             return True
@@ -137,7 +137,7 @@ class Hook:
         try:
             if self.enabled:
                 if self.emu.exit_event and self.emu.exit_event.is_set():
-                    self.emu.stop()
+                    self.emu_eng.stop()
                     return False
                 return self.cb(self.emu, access, addr, size, value)
             return True
