@@ -45,6 +45,10 @@ DIRECTORY_ENV_VARS = (
 )
 
 
+WRITABLE_SECTION = PAGE_PROTECTION_FLAGS.PAGE_READWRITE | PAGE_PROTECTION_FLAGS.PAGE_EXECUTE_READWRITE
+# The maximum size to which a section extends its file
+MAX_FILE_EXTENSION = 0x10000000
+
 NULL_DEVICE_PREFIXES = ("\\\\.\\", "\\??\\")
 
 
@@ -102,6 +106,7 @@ class SectionMemory:
     def __init__(self, size: int):
         self.data: mmap.mmap = mmap.mmap(-1, size)
         self.address: int = ct.addressof(ct.c_char.from_buffer(self.data))
+        self.is_writable: bool = False
 
 
 class FileMap:
@@ -120,24 +125,48 @@ class FileMap:
         self.views.update({base: view})
 
 
+class FileContents(io.BytesIO):
+    """The contents of a file. The File objects of all handles of the file and the sections of the file share them."""
+
+    def __init__(self, data: bytes = b""):
+        super().__init__(data)
+        self.memory: SectionMemory | None = None
+
+    def read_views(self, start: int, end: int) -> None:
+        """Get the writes of the guest through the views of the file in a range of the contents."""
+        if self.memory and self.memory.is_writable:
+            with self.getbuffer() as buffer:
+                end = min(end, len(buffer), len(self.memory.data))
+                if start < end:
+                    buffer[start:end] = self.memory.data[start:end]
+
+    def update_views(self, start: int, end: int) -> None:
+        """Show a range of the contents in the views of the file."""
+        if self.memory:
+            with self.getbuffer() as buffer:
+                end = min(end, len(buffer), len(self.memory.data))
+                if start < end:
+                    self.memory.data[start:end] = buffer[start:end]
+
+
 class File:
     """Base class for an emulated file."""
 
     def __init__(self, path, config=None, data=b""):
         self.path: str = path
-        self.data: io.BytesIO | None = None
+        self.data: FileContents | None = None
         self.pos: int = 0
         self.origin: File | None = None
         self.bytes_written: int = 0
         if data:
-            self.data = io.BytesIO(data)
+            self.data = FileContents(data)
         self.is_dir: bool = False
         self.append: bool = False
         self.config: FileEntry | dict[str, Any] = config if config is not None else {}
 
-    def get_buffer(self) -> io.BytesIO:
+    def get_buffer(self) -> FileContents:
         if self.data is None:
-            self.data = self.handle_file_data() if self.config else io.BytesIO()
+            self.data = self.handle_file_data() if self.config else FileContents()
         return self.data
 
     def duplicate(self):
@@ -160,6 +189,7 @@ class File:
             if not reset_pointer:
                 return b""
             self.pos = 0
+        buf.read_views(self.pos, self.pos + size if size >= 0 else self.get_size())
         buf.seek(self.pos)
         data = buf.read(size)
         self.pos = buf.tell()
@@ -167,7 +197,9 @@ class File:
 
     def get_contents(self):
         """Return all the file data and keep the file pointer."""
-        return self.get_buffer().getvalue()
+        buf = self.get_buffer()
+        buf.read_views(0, self.get_size())
+        return buf.getvalue()
 
     def seek(self, offset, whence):
         if whence not in [io.SEEK_CUR, io.SEEK_SET, io.SEEK_END]:
@@ -181,8 +213,9 @@ class File:
 
     def add_data(self, data):
         buf = self.get_buffer()
-        buf.seek(0, io.SEEK_END)
+        pos = buf.seek(0, io.SEEK_END)
         buf.write(data)
+        buf.update_views(pos, buf.tell())
         self.bytes_written += len(data)
         if self.origin:
             self.origin.bytes_written += len(data)
@@ -198,6 +231,7 @@ class File:
             self.pos = buf.seek(0, io.SEEK_END)
         buf.seek(self.pos)
         buf.write(data)
+        buf.update_views(self.pos, buf.tell())
         self.pos = buf.tell()
         self.bytes_written += len(data)
         if self.origin:
@@ -212,17 +246,17 @@ class File:
     def handle_file_data(self):
         """Get the initial data of the file from its config entry: a host file, a byte fill, or no data."""
         if not self.config:
-            return io.BytesIO(b"")
+            return FileContents(b"")
 
         path = getattr(self.config, "path", None)
         if path:
             path = normalize_response_path(path)
             with open(path, "rb") as f:
-                return io.BytesIO(f.read())
+                return FileContents(f.read())
         bf = getattr(self.config, "byte_fill", None)
         if bf:
-            return io.BytesIO(bytes([int(bf.byte, 16)]) * bf.size)
-        return io.BytesIO(b"")
+            return FileContents(bytes([int(bf.byte, 16)]) * bf.size)
+        return FileContents(b"")
 
 
 class NullDevice(File):
@@ -308,6 +342,10 @@ class FileManager:
             if f is None:
                 return None
             size = size or f.get_size()
+            # A section that is larger than its file extends the file.
+            missing = min(size, MAX_FILE_EXTENSION) - f.get_size()
+            if prot & WRITABLE_SECTION and missing > 0:
+                f.add_data(bytes(missing))
         else:
             size = -(-size // self.emu.page_size) * self.emu.page_size
         fm = FileMap(name, size, prot, f)
@@ -378,16 +416,27 @@ class FileManager:
         """
         Get the memory of the section of a mapping, with the contents of its file.
 
+        All mappings of a file use the same memory. If the file grew after the first map, a larger mapping gets new
+        memory. The views that exist do not share it, and later writes through them do not reach the file.
+
         Raises:
             OSError: if the host does not have enough memory.
             OverflowError: if the size is not possible on the host.
         """
         if mapping.memory is None:
             page_size = self.emu.page_size
-            mapping.memory = SectionMemory(-(-mapping.size // page_size) * page_size)
-            if mapping.backed_file:
-                data = mapping.backed_file.get_contents()[: mapping.size]
-                mapping.memory.data[: len(data)] = data
+            size = -(-mapping.size // page_size) * page_size
+            contents = mapping.backed_file.get_buffer() if mapping.backed_file else None
+            if contents is None:
+                mapping.memory = SectionMemory(size)
+            elif contents.memory and len(contents.memory.data) >= size:
+                mapping.memory = contents.memory
+            else:
+                contents.read_views(0, size)
+                mapping.memory = contents.memory = SectionMemory(size)
+                contents.update_views(0, size)
+            if mapping.prot & WRITABLE_SECTION:
+                mapping.memory.is_writable = True
         return mapping.memory
 
     def map_view(

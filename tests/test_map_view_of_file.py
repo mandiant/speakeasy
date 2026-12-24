@@ -42,10 +42,14 @@ def test_map_view_of_file_uses_readable_protections(base_config, tmp_path):
         assert ep.error.type != "internal_error"
 
 
+FILE_MAP_WRITE = 0x02
 FILE_MAP_READ = 0x04
 GENERIC_READ = 0x80000000
+GENERIC_WRITE = 0x40000000
+CREATE_ALWAYS = 2
 OPEN_EXISTING = 3
 PAGE_READONLY = 0x02
+PAGE_READWRITE = 0x04
 
 
 @pytest.fixture
@@ -83,3 +87,17 @@ def test_views_at_different_file_offsets_keep_their_own_bytes(split_file_emu: Sp
     assert se.mem_read(whole, 0x1000) == b"A" * 0x1000
     assert se.mem_read(whole + 0x10000, 0x1000) == b"B" * 0x1000
     assert se.mem_read(part, 0x1000) == b"B" * 0x1000
+
+
+def test_writes_to_a_view_reach_the_file(config, load_test_bin) -> None:
+    for se in load_emu(config, load_test_bin("dll_test_x86.dll.xz")):
+        start_process(se)
+        name = alloc(se, b"c:\\new.bin\x00")
+        hfile, _ = call(se, "kernel32", "CreateFileA", [name, GENERIC_READ | GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0])
+        hmap, _ = call(se, "kernel32", "CreateFileMappingA", [hfile, 0, PAGE_READWRITE, 0, 0x1200, 0])
+        view, _ = call(se, "kernel32", "MapViewOfFile", [hmap, FILE_MAP_WRITE, 0, 0, 0])
+
+        se.mem_write(view + 0x1000, b"payload")
+
+        (dropped,) = se.emu.get_dropped_files()
+        assert dropped.get_contents() == bytes(0x1000) + b"payload" + bytes(0x1F9)
