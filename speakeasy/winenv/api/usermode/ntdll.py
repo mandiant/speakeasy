@@ -881,3 +881,64 @@ class Ntdll(ExceptionApis, api.ApiHandler):
         else:
             emu.kill_process(proc)
         return ddk.STATUS_SUCCESS
+
+    @apihook("NtTerminateThread", argc=2)
+    def NtTerminateThread(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        NTSTATUS NtTerminateThread(
+            HANDLE ThreadHandle,
+            NTSTATUS ExitStatus
+        );
+
+        A NULL ThreadHandle selects the current thread. A thread in the queue still runs after the current run, so that
+        the report shows its activity.
+        """
+        ThreadHandle, ExitStatus = argv
+
+        thread = emu.get_current_thread()
+        if ThreadHandle:
+            thread = emu.get_handle_table().get(ThreadHandle, objman.Thread)
+        if not thread:
+            return ddk.STATUS_INVALID_HANDLE
+        emu.terminate_thread(thread, ExitStatus & 0xFFFFFFFF)
+        return ddk.STATUS_SUCCESS
+
+    @apihook("NtQueueApcThread", argc=5)
+    def NtQueueApcThread(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        NTSTATUS NtQueueApcThread(
+            HANDLE ThreadHandle,
+            PPS_APC_ROUTINE ApcRoutine,
+            PVOID ApcArgument1,
+            PVOID ApcArgument2,
+            PVOID ApcArgument3
+        );
+        """
+        ThreadHandle, ApcRoutine, *arguments = argv
+
+        thread = emu.get_handle_table().get(ThreadHandle, objman.Thread)
+        if not thread:
+            return ddk.STATUS_INVALID_HANDLE
+        if not emu.queue_apc(thread, ApcRoutine, *arguments):
+            return ddk.STATUS_NO_MEMORY
+        return ddk.STATUS_SUCCESS
+
+    @apihook("NtAlertResumeThread", argc=2)
+    def NtAlertResumeThread(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
+        """
+        NTSTATUS NtAlertResumeThread(
+            HANDLE ThreadHandle,
+            PULONG PreviousSuspendCount
+        );
+
+        Speakeasy does not model alerts, so this function has the effect of NtResumeThread.
+        """
+        ThreadHandle, PreviousSuspendCount = argv
+
+        thread = emu.get_handle_table().get(ThreadHandle, objman.Thread)
+        if not thread:
+            return ddk.STATUS_INVALID_HANDLE
+        count = emu.resume_thread(thread)
+        if PreviousSuspendCount:
+            self.write_dword(PreviousSuspendCount, count)
+        return ddk.STATUS_SUCCESS
