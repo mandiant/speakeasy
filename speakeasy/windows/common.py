@@ -181,6 +181,10 @@ def normalize_dll_name(name: str) -> str:
     return get_dll_hosts(name)[0]
 
 
+# Windows does not load an image of this size or more. The name is from the Windows Research Kernel.
+MM_SIZE_OF_LARGEST_IMAGE = 0x77000000
+
+
 class _PeParser(pefile.PE):
     """
     A pefile PE with the mapped image and the imports that the loaders read.
@@ -200,6 +204,8 @@ class _PeParser(pefile.PE):
         # Windows rounds SizeOfImage up to SectionAlignment, and a section can end in the rounded part.
         alignment = self.OPTIONAL_HEADER.SectionAlignment or 1
         self.image_size: int = -(-self.OPTIONAL_HEADER.SizeOfImage // alignment) * alignment
+        if self.image_size >= MM_SIZE_OF_LARGEST_IMAGE:
+            raise pefile.PEFormatError(f"image size {self.image_size:#x} is larger than Windows loads")
         self.mapped_image: bytes = self.get_mapped_image()
         self.ep: int = self.OPTIONAL_HEADER.AddressOfEntryPoint
         self.stack_commit: int = self.OPTIONAL_HEADER.SizeOfStackCommit
@@ -305,7 +311,7 @@ class _PeParser(pefile.PE):
                 continue
             offset = self.adjust_PointerToRawData(section.PointerToRawData)
             address = self.adjust_SectionAlignment(section.VirtualAddress, alignment, file_alignment)
-            if offset > len(data) or address >= 0xF0000000:
+            if offset > len(data) or address >= self.image_size:
                 continue
             if address > len(mapped):
                 mapped.extend(bytes(address - len(mapped)))
