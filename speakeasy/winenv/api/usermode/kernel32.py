@@ -2714,10 +2714,9 @@ class Kernel32(ExceptionApis, api.ApiHandler):
 
         s = self.read_mem_string(lpString2, cw)
         ctx.args["lpString2"].display = s
-        s = s[: iMaxLength - 1]
-        s += "\x00"
-
-        self.write_mem_string(s, lpString1, cw)
+        iMaxLength &= 0xFFFFFFFF
+        if iMaxLength:
+            self.write_mem_string(s[: iMaxLength - 1] + "\x00", lpString1, cw)
         return lpString1
 
     @apihook("lstrcpy", argc=2)
