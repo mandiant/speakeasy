@@ -35,6 +35,12 @@ class KEY_VALUE_PARTIAL_INFORMATION(EmuStruct):
     # Data[1]
 
 
+class KEY_VALUE_PARTIAL_INFORMATION_ALIGN64(EmuStruct):
+    Type: Annotated[int, ct.c_uint32]
+    DataLength: Annotated[int, ct.c_uint32]
+    # Data[1]
+
+
 class KEY_VALUE_BASIC_INFORMATION(EmuStruct):
     TitleIndex: Annotated[int, ct.c_uint32]
     Type: Annotated[int, ct.c_uint32]
