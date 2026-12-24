@@ -457,7 +457,7 @@ class Netio(api.ApiHandler):
         The Nsi interface is undocumented. The handler takes no arguments and
         returns 0.
         """
-        return
+        return 0
 
     @apihook("WskDeregister", argc=1)
     def WskDeregister(self, emu: "WinKernelEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
