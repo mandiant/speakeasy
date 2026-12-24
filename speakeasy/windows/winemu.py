@@ -2174,7 +2174,7 @@ class WindowsEmulator(BinaryEmulator):
         """
         Map an image at base, or at its preferred base, or at the next free range after it.
 
-        An image with preferred base 0 loads at any free address.
+        An image with a preferred base in the first page loads at any free address.
 
         Raises:
             ValueError: if the image cannot move to the free base, for example because it has no relocation data.
@@ -2191,6 +2191,8 @@ class WindowsEmulator(BinaryEmulator):
             if region.base < 0 or region.base + len(region.data) > image.image_size:
                 raise WindowsEmuError("module region is outside its image span")
         requested_base = base or image.image_base
+        if requested_base < self.page_size:
+            requested_base = base = None
         if requested_base:
             base, _ = self.get_valid_ranges(image.image_size, addr=requested_base)
             if base != requested_base:
