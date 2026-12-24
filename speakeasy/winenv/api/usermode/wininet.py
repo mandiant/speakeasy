@@ -1,7 +1,6 @@
 # Copyright (C) 2020 FireEye, Inc. All Rights Reserved.
 
 from typing import TYPE_CHECKING
-from urllib.parse import urlparse
 
 import speakeasy.winenv.arch as _arch
 import speakeasy.winenv.defs.windows.windows as windefs
@@ -16,7 +15,52 @@ if TYPE_CHECKING:
     from speakeasy.windows.win32 import Win32Emulator
 
 ERROR_INTERNET_UNRECOGNIZED_SCHEME = 12006
-DEFAULT_PORTS = {"http": 80, "https": 443, "ftp": 21}
+
+
+def crack_url(
+    handler: api.ApiHandler, url: str, address: int, components: int, char_width: int, *, is_winhttp: bool
+) -> bool:
+    """
+    Split the URL at ``address`` into the ``URL_COMPONENTS`` at ``components``.
+
+    The function copies a part to the buffer of the caller, or writes a pointer into the URL if the caller gives no
+    buffer. If the caller does not ask for the extra info, WinINet adds it to the path, and WinHTTP does not.
+    """
+    emu = handler.emu
+    parts = inetdefs.split_url(url)
+    comp = handler.mem_cast(inetdefs.URL_COMPONENTS(emu.get_ptr_size()), components)
+
+    scheme = (parts["Scheme"] or "").lower()
+    if scheme == "https":
+        comp.nScheme = inetdefs.INTERNET_SCHEME_HTTPS
+    elif scheme == "http":
+        comp.nScheme = inetdefs.INTERNET_SCHEME_HTTP
+    port = inetdefs.get_url_port(parts["Port"])
+    comp.nPort = inetdefs.DEFAULT_PORTS.get(scheme, 0) if port is None else port
+
+    is_path_with_extra_info = not is_winhttp and not comp.dwExtraInfoLength
+    for part in ("Scheme", "HostName", "UserName", "Password", "UrlPath", "ExtraInfo"):
+        size = getattr(comp, f"dw{part}Length")
+        if not size:
+            continue
+        text = parts[part]
+        if part == "UrlPath" and is_path_with_extra_info:
+            text += parts["ExtraInfo"]
+        length = len(text or "")
+        buf = getattr(comp, f"lpsz{part}")
+        if buf:
+            if size <= length:
+                setattr(comp, f"dw{part}Length", length + 1)
+                handler.mem_write(components, comp.get_bytes())
+                emu.set_last_error(windefs.ERROR_INSUFFICIENT_BUFFER)
+                return False
+            handler.write_mem_string(text or "", buf, char_width)
+        elif text is not None:
+            setattr(comp, f"lpsz{part}", address + parts.start(part) * char_width)
+        setattr(comp, f"dw{part}Length", length)
+
+    handler.mem_write(components, comp.get_bytes())
+    return True
 
 
 class Wininet(api.ApiHandler):
@@ -161,46 +205,12 @@ class Wininet(api.ApiHandler):
         """
         lpszUrl, dwUrlLength, dwFlags, lpUrlComponents = argv
 
-        rv = False
         cw = self.get_char_width(ctx)
-
-        if lpszUrl and lpUrlComponents:
-            url = self.read_mem_string(lpszUrl, cw)
-            ctx.args["lpszUrl"].display = url
-            rv = True
-
-            uc = inetdefs.URL_COMPONENTS(emu.get_ptr_size())
-            url_comp = self.mem_cast(uc, lpUrlComponents)
-
-            crack = urlparse(url)
-            if crack.scheme == "https":
-                url_comp.nScheme = inetdefs.INTERNET_SCHEME_HTTPS
-            elif crack.scheme == "http":
-                url_comp.nScheme = inetdefs.INTERNET_SCHEME_HTTP
-            port, parts = inetdefs.crack_url(url)
-            if not url_comp.dwExtraInfoLength:
-                path_start = parts["UrlPath"][1]
-                parts["UrlPath"] = (url[path_start:], path_start)
-            url_comp.nPort = port
-            for part, (text, offset) in parts.items():
-                length = getattr(url_comp, f"dw{part}Length")
-                if not length:
-                    continue
-                buf = getattr(url_comp, f"lpsz{part}")
-                if buf:
-                    if length <= len(text):
-                        setattr(url_comp, f"dw{part}Length", len(text) + 1)
-                        self.mem_write(lpUrlComponents, url_comp.get_bytes())
-                        emu.set_last_error(windefs.ERROR_INSUFFICIENT_BUFFER)
-                        return False
-                    self.write_mem_string(text, buf, cw)
-                else:
-                    setattr(url_comp, f"lpsz{part}", lpszUrl + offset * cw)
-                setattr(url_comp, f"dw{part}Length", len(text))
-
-            self.mem_write(lpUrlComponents, url_comp.get_bytes())
-
-        return rv
+        if not lpszUrl or not lpUrlComponents:
+            return False
+        url = self.read_mem_string(lpszUrl, cw)
+        ctx.args["lpszUrl"].display = url
+        return crack_url(self, url, lpszUrl, lpUrlComponents, cw, is_winhttp=False)
 
     @apihook("InternetSetOption", argc=4, conv=_arch.CALL_CONV_STDCALL)
     def InternetSetOption(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -451,7 +461,7 @@ class Wininet(api.ApiHandler):
             return 0
         parts = inetdefs.split_url(url)
         scheme = (parts["Scheme"] or "").lower()
-        default_port = DEFAULT_PORTS.get(scheme)
+        default_port = inetdefs.DEFAULT_PORTS.get(scheme)
         server = parts["HostName"]
         if default_port is None or not server:
             emu.set_last_error(ERROR_INTERNET_UNRECOGNIZED_SCHEME)
