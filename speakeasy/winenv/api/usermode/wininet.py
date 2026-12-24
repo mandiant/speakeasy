@@ -146,6 +146,9 @@ class Wininet(api.ApiHandler):
         if not wini:
             emu.set_last_error(windefs.ERROR_INVALID_HANDLE)
             return 0
+        if not lpszServerName:
+            emu.set_last_error(windefs.ERROR_INVALID_PARAMETER)
+            return 0
         sess = wini.new_session(lpszServerName, nServerPort, lpszUserName, lpszPassword, dwService, dwFlags, dwContext)
         hdl = sess.get_handle()
         return hdl
