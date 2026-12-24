@@ -16,6 +16,7 @@ import pefile
 import speakeasy.winenv.arch as _arch
 from speakeasy import common
 from speakeasy.windows.common import ImageSectionCharacteristics, _PeParser
+from speakeasy.winenv.codepage import decode_ansi
 
 logger = logging.getLogger(__name__)
 
@@ -217,6 +218,11 @@ class LoadedImage:
 
 
 IMAGE_DLLCHARACTERISTICS_NX_COMPAT = 0x0100
+
+# An export ordinal has 16 bits.
+MAX_EXPORTS = 0x10000
+# The limit stops the reads of a malformed table. No compiler makes a longer name.
+MAX_EXPORT_NAME_LENGTH = 0x1000
 
 
 def is_dep_enabled(image: LoadedImage) -> bool:
@@ -632,6 +638,77 @@ class PeLoader:
                 symbol = SimpleNamespace(import_by_ordinal=ordinal, ordinal=value & 0xFFFF, name=name)
             yield slot_rva, symbol
 
+    def _read_exports(self, pe: Any, mapped_image: bytes | bytearray) -> list[ExportEntry]:
+        """
+        Read the export table from the mapped image.
+
+        pefile drops all exports of a table with one invalid ordinal, stops at a name with unusual characters and cuts
+        a name after 0x200 characters. This method skips only the invalid entries.
+        """
+        rva, size = _get_data_directory(pe, 0)
+        if not rva and not size:
+            return []
+        if not rva or size < 40 or rva + 40 > pe.image_size:
+            self._optional_error("export directory", ValueError("Export directory extends beyond the image"))
+            return []
+
+        def read_table(table_rva: int, count: int, entry_format: str) -> tuple[int, ...]:
+            entry_size = struct.calcsize(entry_format)
+            count = min(count, MAX_EXPORTS, max(0, len(mapped_image) - table_rva) // entry_size)
+            return struct.unpack_from(f"<{count}{entry_format}", mapped_image, table_rva) if count else ()
+
+        def read_string(string_rva: int, end: int) -> bytes:
+            terminator = mapped_image.find(b"\0", string_rva, end)
+            if terminator < 0 and len(mapped_image) < min(end, pe.image_size):
+                # The image has zeros after the end of the mapped data.
+                terminator = len(mapped_image)
+            if terminator < string_rva:
+                raise ValueError("Unterminated string in the export table")
+            return bytes(mapped_image[string_rva:terminator])
+
+        def make_export(name: str | None, index: int) -> ExportEntry:
+            address = functions[index]
+            if address >= pe.image_size:
+                raise ValueError("Export target lies outside the image")
+            forwarder = None
+            # Windows uses the full Size of the directory to find forwarders, also when Size goes past the image.
+            if rva <= address < rva + size:
+                forwarder = read_string(address, rva + size).decode("ascii")
+                # The image can write the forwarder string at run time, so an empty string is valid.
+                if forwarder:
+                    validate_forwarder(forwarder)
+            section = pe.get_section_by_rva(address)
+            is_code = section is None or bool(section.Characteristics & 0x20000000)  # IMAGE_SCN_MEM_EXECUTE
+            kind = "function" if is_code or forwarder is not None else "data"
+            return ExportEntry(name=name, address=address, ordinal=base + index, kind=kind, forwarder=forwarder)
+
+        header = bytes(mapped_image[rva : rva + 40]).ljust(40, b"\0")
+        base, function_count, name_count, functions_rva, names_rva, indexes_rva = struct.unpack_from("<6I", header, 16)
+        functions = read_table(functions_rva, function_count, "I")
+        names = read_table(names_rva, name_count, "I")
+        indexes = read_table(indexes_rva, name_count, "H")
+
+        exports: list[ExportEntry] = []
+        named: set[int] = set()
+        for name_rva, index in zip(names, indexes):
+            try:
+                if index >= len(functions):
+                    raise ValueError("Export name has an invalid ordinal")
+                name = decode_ansi(read_string(name_rva, name_rva + MAX_EXPORT_NAME_LENGTH))
+                named.add(index)
+                if functions[index]:
+                    exports.append(make_export(name, index))
+            except ValueError as error:
+                self._optional_error("export entry", error)
+        for index, address in enumerate(functions):
+            if not address or index in named:
+                continue
+            try:
+                exports.append(make_export(None, index))
+            except ValueError as error:
+                self._optional_error("export entry", error)
+        return exports
+
     def make_image(self, pe: _PeParser | None = None) -> LoadedImage:
         """
         Make the image of the PE.
@@ -761,55 +838,7 @@ class PeLoader:
                     except ValueError as error:
                         self._optional_error(f"{source} import entry", error)
 
-        exports: list[ExportEntry] = []
-        parsed_exports = getattr(getattr(pe, "DIRECTORY_ENTRY_EXPORT", None), "symbols", ())
-        if pe.OPTIONAL_HEADER.DATA_DIRECTORY:
-            directory = pe.OPTIONAL_HEADER.DATA_DIRECTORY[0]
-            # Windows uses the full Size of the directory to find forwarders, also when Size
-            # goes past the image. So only the directory header must fit.
-            directory_end = directory.VirtualAddress + directory.Size
-            if (directory.VirtualAddress or directory.Size) and (
-                not directory.VirtualAddress or directory.Size < 40 or directory.VirtualAddress + 40 > pe.image_size
-            ):
-                self._optional_error("export directory", ValueError("Export directory extends beyond the image"))
-                parsed_exports = ()
-            directory_bytes = b""
-            if parsed_exports:
-                directory_bytes = bytes(mapped_image[directory.VirtualAddress : min(directory_end, pe.image_size)])
-            for exp in parsed_exports:
-                try:
-                    if not exp.address:
-                        continue
-                    if not 0 < exp.address < pe.image_size:
-                        raise ValueError("Export target lies outside the image")
-                    forwarder = None
-                    if directory.VirtualAddress <= exp.address < directory_end:
-                        offset = exp.address - directory.VirtualAddress
-                        terminator = directory_bytes.find(b"\0", offset)
-                        if terminator < 0:
-                            raise ValueError("Unterminated forwarder within export directory")
-                        forwarder = directory_bytes[offset:terminator].decode("ascii")
-                        # The image can write the forwarder string at run time, so an empty string is valid.
-                        if forwarder:
-                            validate_forwarder(forwarder)
-                    section = pe.get_section_by_rva(exp.address)
-                    kind = "function"
-                    if forwarder is None and section is not None:
-                        if not section.Characteristics & 0x20000000:  # IMAGE_SCN_MEM_EXECUTE
-                            kind = "data"
-                    name = exp.name.decode("utf-8") if exp.name else None
-                    exports.append(
-                        ExportEntry(
-                            name=name,
-                            address=exp.address,
-                            ordinal=exp.ordinal,
-                            kind=kind,
-                            forwarder=forwarder,
-                        )
-                    )
-
-                except ValueError as error:
-                    self._optional_error("export entry", error)
+        exports = self._read_exports(pe, mapped_image)
 
         resource_directory = None
         resource_rva, resource_size = _get_data_directory(pe, 2)
