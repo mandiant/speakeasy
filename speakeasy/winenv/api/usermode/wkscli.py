@@ -40,7 +40,7 @@ class Wkscli(api.ApiHandler):
         # Assumes the server being queried is the local computer
         domain = emu.config.system.domain or ""
         ctx.args["lpNameBuffer"].display = domain
-        namebuf = self.mem_alloc((len(domain) + 1) * 2)
+        namebuf = self.heap_alloc((len(domain) + 1) * 2, heap="NetApiBufferAllocate")
         self.write_wide_string(domain, namebuf)
         self.write_ptr(lpNameBuffer, namebuf)
 

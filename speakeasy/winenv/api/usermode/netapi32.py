@@ -43,7 +43,7 @@ class NetApi32(api.ApiHandler):
         # Assumes the server being queried is the local computer
         domain = emu.config.system.domain or ""
         ctx.args["lpNameBuffer"].display = domain
-        namebuf = self.mem_alloc((len(domain) + 1) * 2)
+        namebuf = self.heap_alloc((len(domain) + 1) * 2, heap="NetApiBufferAllocate")
         self.write_wide_string(domain, namebuf)
         self.write_ptr(lpNameBuffer, namebuf)
 
@@ -86,7 +86,7 @@ class NetApi32(api.ApiHandler):
 
             wki.wki_logged_on_users = 2
 
-        wki_addr = self.mem_alloc(wki.sizeof())
+        wki_addr = self.heap_alloc(wki.sizeof(), heap="NetApiBufferAllocate")
 
         platform_id = 500  # PLATFORM_ID_NT
         wki.wki_platform_id = platform_id
