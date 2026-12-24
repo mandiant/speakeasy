@@ -371,6 +371,13 @@ class RegistryManager:
         self.record_event(key.get_path(), EventType.REG_DELETE_KEY, handle=handle)
         return True
 
+    def remove_tree(self, path):
+        """Remove the key of a path and its subkeys, with no event. The configuration does not give them again."""
+        path = path.lower()
+        removed = {path} | {p.lower() for p in self.get_key_paths() if p.lower().startswith(path + "\\")}
+        self.deleted_paths |= removed
+        self.keys = [key for key in self.keys if key.get_path().lower() not in removed]
+
     def list_subkeys(self, key, handle=0):
         """Get the names of the subkeys of a key."""
         subkeys = self.get_subkeys(key)

@@ -52,6 +52,7 @@ class AdvApi32(api.ApiHandler):
     def __init__(self, emu):
         super().__init__(emu)
         self.md5_contexts: dict[int, hashlib._Hash] = {}
+        self.services: dict[int, str] = {}
         self.k32types = k32defs
         self.win = adv32defs
 
@@ -764,6 +765,11 @@ class AdvApi32(api.ApiHandler):
         key = emu.regman.get_key_from_path(path) or emu.regman.get_key_from_config(path)
         return key is not None and key.get_value("ImagePath") is not None
 
+    def new_service_handle(self, emu: "Win32Emulator", name: str) -> int:
+        handle: int = emu.handle_allocator.allocate_handle()
+        self.services[handle] = name
+        return handle
+
     @apihook("CreateService", argc=13)
     def CreateService(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
         """
@@ -801,6 +807,7 @@ class AdvApi32(api.ApiHandler):
 
         cw = self.get_char_width(ctx)
 
+        _sname = ""
         if lpServiceName:
             _sname = self.read_mem_string(lpServiceName, cw)
             ctx.args["lpServiceName"].display = _sname
@@ -824,10 +831,8 @@ class AdvApi32(api.ApiHandler):
             if lpDisplayName:
                 key.create_value("DisplayName", REG_VALUE_TYPE.REG_SZ, _dname)
 
-        hSvc = self.mem_alloc(size=8)
         emu.set_last_error(windefs.ERROR_SUCCESS)
-
-        return hSvc
+        return self.new_service_handle(emu, _sname)
 
     @apihook("StartService", argc=3)
     def StartService(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -957,14 +962,12 @@ class AdvApi32(api.ApiHandler):
             SC_HANDLE hSCObject
         );
 
-        Speakeasy does not model the state of services, so it does not free the handle. A free with mem_free would
-        free any guest allocation that contains the value.
+        The call succeeds for each value, because the handles of OpenSCManager are not recorded.
         """
-        rv = 1
-
+        (hSCObject,) = argv
+        self.services.pop(hSCObject, None)
         emu.set_last_error(windefs.ERROR_SUCCESS)
-
-        return rv
+        return 1
 
     @apihook("ChangeServiceConfig", argc=11)
     def ChangeServiceConfig(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -2284,7 +2287,10 @@ class AdvApi32(api.ApiHandler):
         cw = self.get_char_width(ctx)
         svcname = self.read_mem_string(lpServiceName, cw)
         ctx.args["lpServiceName"].display = svcname
-        return emu.handle_allocator.allocate_handle()
+        if not self.is_service_installed(emu, svcname):
+            emu.set_last_error(windefs.ERROR_SERVICE_DOES_NOT_EXIST)
+            return 0
+        return self.new_service_handle(emu, svcname)
 
     @apihook("DeleteService", argc=1, conv=_arch.CALL_CONV_STDCALL)
     def DeleteService(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -2293,6 +2299,15 @@ class AdvApi32(api.ApiHandler):
             SC_HANDLE hService
         );
 
-        Speakeasy does not model the state of services. DeleteService only returns success.
+        The service is removed at once. Windows keeps it until each handle of the service is closed.
         """
+        (hService,) = argv
+        name = self.services.get(hService)
+        if name is None:
+            emu.set_last_error(windefs.ERROR_INVALID_HANDLE)
+            return 0
+        if not self.is_service_installed(emu, name):
+            emu.set_last_error(windefs.ERROR_SERVICE_MARKED_FOR_DELETE)
+            return 0
+        emu.regman.remove_tree(self.get_service_key_path(name))
         return 1
