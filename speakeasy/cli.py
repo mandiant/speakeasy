@@ -17,7 +17,12 @@ from rich.console import Console
 from rich.logging import RichHandler
 
 from speakeasy import Speakeasy
-from speakeasy.cli_config import add_config_cli_arguments, get_active_config, get_config_cli_field_specs
+from speakeasy.cli_config import (
+    add_config_cli_arguments,
+    get_active_config,
+    get_config_cli_field_specs,
+    parse_cli_offset,
+)
 from speakeasy.config import SpeakeasyConfig
 from speakeasy.version import __version__
 
@@ -390,7 +395,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument(
         "--raw-offset",
-        type=lambda s: int(s, 0),
+        type=parse_cli_offset,
         default=0,
         required=False,
         dest="raw_offset",
@@ -399,7 +404,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument(
         "--entry-point",
-        type=lambda s: int(s, 0),
+        type=parse_cli_offset,
         default=None,
         required=False,
         dest="entry_point",
