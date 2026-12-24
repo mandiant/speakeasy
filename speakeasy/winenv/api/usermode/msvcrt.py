@@ -1480,21 +1480,13 @@ class Msvcrt(api.ApiHandler):
         """
         str, strSearch = argv
 
-        if str:
-            _hay = self.read_mem_string(str, 2)
-            ctx.args[0].display = _hay
-
-        if strSearch:
-            _needle = self.read_mem_string(strSearch, 2)
-            ctx.args[1].display = _needle
+        _hay = self.read_wide_string(str)
+        _needle = self.read_wide_string(strSearch)
+        ctx.args[0].display = _hay
+        ctx.args[1].display = _needle
 
         ret = _hay.find(_needle)
-        if ret != -1:
-            ret = str + ret * 2
-        else:
-            ret = 0
-
-        return ret
+        return str + ret * 2 if ret != -1 else 0
 
     @apihook("strncat_s", argc=4, conv=e_arch.CALL_CONV_CDECL)
     def strncat_s(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
