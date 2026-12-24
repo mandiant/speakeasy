@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING
 
 import speakeasy.winenv.defs.nt.ntoskrnl as ntos
 import speakeasy.winenv.defs.winsock.ws2_32 as wstypes
-from speakeasy.errors import ApiEmuError
 from speakeasy.windows import objman
 from speakeasy.winenv.defs import wsk
 from speakeasy.winenv.defs.nt import ddk
@@ -29,42 +28,34 @@ class WskSocket(objman.KernelObject):
         self.sock_type: int = stype
         self.protocol: int = protocol
         self.flags: int = flags
-        self.dispatch: wsk.WSK_PROVIDER_DATAGRAM_DISPATCH | None = None
-        self.dispatch_addr: int = 0
-        self.dispatch_ptr: int = 0
         self.types = api.win
 
-        # TODO: support other wsk socket types
-        if flags == WSK_FLAG_DATAGRAM_SOCKET:
-            self.dispatch = self.types.WSK_PROVIDER_DATAGRAM_DISPATCH(self.emu.get_ptr_size())
-            self.dispatch_ptr = self.emu.mem_map(
-                size=self.sizeof(self.dispatch) + self.emu.get_ptr_size(),
-                tag="api.struct.WSK_PROVIDER_DATAGRAM_DISPATCH",
-            )
+        self.dispatch = self.types.WSK_PROVIDER_DATAGRAM_DISPATCH(self.emu.get_ptr_size())
+        self.dispatch_ptr = self.emu.mem_map(
+            size=self.sizeof(self.dispatch) + self.emu.get_ptr_size(),
+            tag="api.struct.WSK_PROVIDER_DATAGRAM_DISPATCH",
+        )
 
-            # We need a ptr to the dispatch table ptr
-            self.dispatch_addr = self.dispatch_ptr + self.emu.get_ptr_size()
-            api.write_ptr(self.dispatch_ptr, self.dispatch_addr)
+        # We need a ptr to the dispatch table ptr
+        self.dispatch_addr = self.dispatch_ptr + self.emu.get_ptr_size()
+        api.write_ptr(self.dispatch_ptr, self.dispatch_addr)
 
-            addr = self.emu.add_callback(Netio.name, api.WskControlSocket.__apihook__[0])
-            self.dispatch.Basic.WskControlSocket = addr
-            addr = self.emu.add_callback(Netio.name, api.WskCloseSocket.__apihook__[0])
-            self.dispatch.Basic.WskCloseSocket = addr
-            addr = self.emu.add_callback(Netio.name, api.WskBind.__apihook__[0])
-            self.dispatch.WskBind = addr
-            addr = self.emu.add_callback(Netio.name, api.WskSendTo.__apihook__[0])
-            self.dispatch.WskSendTo = addr
-            addr = self.emu.add_callback(Netio.name, api.WskReceiveFrom.__apihook__[0])
-            self.dispatch.WskReceiveFrom = addr
-            addr = self.emu.add_callback(Netio.name, api.WskRelease.__apihook__[0])
-            self.dispatch.WskRelease = addr
-            addr = self.emu.add_callback(Netio.name, api.WskGetLocalAddress.__apihook__[0])
-            self.dispatch.WskGetLocalAddress = addr
+        addr = self.emu.add_callback(Netio.name, api.WskControlSocket.__apihook__[0])
+        self.dispatch.Basic.WskControlSocket = addr
+        addr = self.emu.add_callback(Netio.name, api.WskCloseSocket.__apihook__[0])
+        self.dispatch.Basic.WskCloseSocket = addr
+        addr = self.emu.add_callback(Netio.name, api.WskBind.__apihook__[0])
+        self.dispatch.WskBind = addr
+        addr = self.emu.add_callback(Netio.name, api.WskSendTo.__apihook__[0])
+        self.dispatch.WskSendTo = addr
+        addr = self.emu.add_callback(Netio.name, api.WskReceiveFrom.__apihook__[0])
+        self.dispatch.WskReceiveFrom = addr
+        addr = self.emu.add_callback(Netio.name, api.WskRelease.__apihook__[0])
+        self.dispatch.WskRelease = addr
+        addr = self.emu.add_callback(Netio.name, api.WskGetLocalAddress.__apihook__[0])
+        self.dispatch.WskGetLocalAddress = addr
 
-            self.emu.mem_write(self.dispatch_addr, self.get_bytes(self.dispatch))
-
-        else:
-            raise ApiEmuError(f"Unsupported WSK socket type: 0x{flags:x}")
+        self.emu.mem_write(self.dispatch_addr, self.get_bytes(self.dispatch))
 
     def get_dispatch_ptr(self):
         return self.dispatch_ptr
@@ -169,6 +160,8 @@ class Netio(api.ApiHandler):
             PSECURITY_DESCRIPTOR SecurityDescriptor,
             PIRP Irp
         );
+
+        Speakeasy supports only datagram sockets.
         """
         (
             Client,
@@ -183,9 +176,12 @@ class Netio(api.ApiHandler):
             SecurityDescriptor,
             Irp,
         ) = argv
+        Flags &= 0xFFFFFFFF
         rv = ddk.STATUS_INVALID_PARAMETER
 
         if Irp:
+            if Flags != WSK_FLAG_DATAGRAM_SOCKET:
+                return ddk.STATUS_NOT_SUPPORTED
             irp = self.mem_cast(self.nt.IRP(emu.get_ptr_size()), Irp)
             sock = WskSocket(self, AddressFamily, SocketType, Protocol, Flags)
             addr = sock.get_dispatch_ptr()
