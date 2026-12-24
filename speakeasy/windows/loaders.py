@@ -219,6 +219,8 @@ class LoadedImage:
 
 IMAGE_DLLCHARACTERISTICS_NX_COMPAT = 0x0100
 
+# The limit stops the read of a malformed static import name table. It is more than a valid file needs.
+MAX_IMPORTS = 0x10000
 # An export ordinal has 16 bits.
 MAX_EXPORTS = 0x10000
 # The limit stops the reads of a malformed table. No compiler makes a longer name.
@@ -803,10 +805,9 @@ class PeLoader:
                     )
                 except pefile.PEFormatError as error:
                     self._optional_error("static import directory", error)
-        # pefile stops after more than MAX_IMPORT_SYMBOLS symbols, so it can keep
-        # MAX_IMPORT_SYMBOLS + 1. Use the same limit for the nonzero thunks of all static
-        # descriptors, also the malformed ones. NUL thunks do not count.
-        static_budget = [pefile.MAX_IMPORT_SYMBOLS + 1]
+        # The limit applies to the nonzero thunks of all static descriptors, also the malformed ones.
+        # NUL thunks do not count.
+        static_budget = [MAX_IMPORTS]
         for entries, source in ((static_entries, "static"), (parsed_delay, "delay")):
             for entry in entries:
                 try:
