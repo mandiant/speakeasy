@@ -1958,6 +1958,10 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         ft = self.mem_cast(ft, lpFileTime)
 
         quad = (ft.dwHighDateTime << 32) | ft.dwLowDateTime
+        if quad >> 63:
+            emu.set_last_error(windefs.ERROR_INVALID_PARAMETER)
+            return False
+
         if lpSystemTime:
             self.mem_write(lpSystemTime, self.get_system_time_struct(quad).get_bytes())
 
