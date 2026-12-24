@@ -1,9 +1,9 @@
 # Copyright (C) 2020 FireEye, Inc. All Rights Reserved.
 
 from typing import TYPE_CHECKING
-from urllib.parse import urlparse
 
 import speakeasy.winenv.defs.windows.windows as windefs
+from speakeasy.winenv.defs.wininet import split_url
 
 from .. import api
 
@@ -40,9 +40,9 @@ class Urlmon(api.ApiHandler):
         if szURL:
             url = self.read_mem_string(szURL, cw)
             ctx.args["szURL"].display = url
-            parsed = urlparse(url)
-            if parsed.hostname:
-                emu.get_network_manager().name_lookup(parsed.hostname)
+            parts = split_url(url)
+            if parts["HostName"]:
+                emu.get_network_manager().name_lookup(parts["HostName"].strip("[]").lower())
 
         if szFileName:
             name = self.read_mem_string(szFileName, cw)
@@ -72,10 +72,10 @@ class Urlmon(api.ApiHandler):
         if szURL:
             url = self.read_mem_string(szURL, cw)
             ctx.args["szURL"].display = url
-            parsed = urlparse(url)
-            if parsed.hostname:
-                emu.get_network_manager().name_lookup(parsed.hostname)
-            tail = parsed.path.rsplit("/", 1)[-1]
+            parts = split_url(url)
+            if parts["HostName"]:
+                emu.get_network_manager().name_lookup(parts["HostName"].strip("[]").lower())
+            tail = parts["UrlPath"].partition(";")[0].rsplit("/", 1)[-1]
             if tail:
                 cache_name = f"C:\\Windows\\Temp\\{tail}"
 

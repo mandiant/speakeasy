@@ -384,7 +384,7 @@ Speakeasy checks the values of the config before the emulation starts. A value t
 
   "network": {
     "dns": {
-      // IP address of each domain name. "default" gives the address of all other names.
+      // IPv4 address of each domain name. "default" gives the address of all other names.
       // An empty mapping gives no address for any name.
       "names": {
         "default": "10.10.10.10",

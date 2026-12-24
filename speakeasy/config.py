@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import datetime
+import ipaddress
 import re
 from typing import Annotated, Any, Literal
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -301,6 +303,24 @@ _Size = Annotated[int, BeforeValidator(_parse_config_int), Field(ge=0)]
 _HEX_BYTE = re.compile(r"(0x)?[0-9a-f]{1,2}", re.IGNORECASE)
 
 
+_MAC_ADDRESS = re.compile(r"[0-9a-f]{2}(-?[0-9a-f]{2}){5}", re.IGNORECASE)
+
+
+def _validate_ipv4_address(address: str) -> str:
+    """
+    Check the text of an IPv4 address. An empty text is no address.
+
+    Raises:
+        ValueError: if the text is not an IPv4 address.
+    """
+    if address:
+        ipaddress.IPv4Address(address)
+    return address
+
+
+_Ipv4Address = Annotated[str, AfterValidator(_validate_ipv4_address)]
+
+
 def _validate_one_data_source(path: str | None, byte_fill: ByteFillConfig | None) -> None:
     """
     Check that a file entry gives its data from exactly one source.
@@ -489,14 +509,20 @@ class DnsTxtConfig(BaseModel):
 class DnsConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    names: dict[str, str] = Field(
+    names: dict[str, _Ipv4Address] = Field(
         default_factory=lambda: dict(_DEFAULT_DNS_NAMES),
-        description="IP address of each domain name. default gives the address of all other names.",
+        description="IPv4 address of each domain name. default gives the address of all other names.",
     )
     txt: list[DnsTxtConfig] = Field(
         default_factory=lambda: [DnsTxtConfig.model_validate(item) for item in _DEFAULT_DNS_TXT],
         description="Host files that give the TXT records.",
     )
+
+    @field_validator("names")
+    @classmethod
+    def lowercase_names(cls, v: dict[str, str]) -> dict[str, str]:
+        # DNS names are not case-sensitive. A later name wins over an earlier name that differs only in case.
+        return {name.lower(): address for name, address in v.items()}
 
 
 class HttpResponseConfig(BaseModel):
@@ -534,11 +560,18 @@ class NetworkAdapterConfig(BaseModel):
 
     name: str | None = Field(default=None, description="Adapter name or GUID.")
     description: str | None = Field(default=None, description="Adapter description string.")
-    mac_address: str | None = Field(default=None, description="Adapter MAC address.")
+    mac_address: str | None = Field(default=None, description="Adapter MAC address, such as 00-13-CE-12-34-56.")
     type: str | None = Field(default=None, description="Adapter media type.")
-    ip_address: str | None = Field(default=None, description="Adapter IPv4 address.")
-    subnet_mask: str | None = Field(default=None, description="Adapter subnet mask.")
+    ip_address: _Ipv4Address | None = Field(default=None, description="Adapter IPv4 address.")
+    subnet_mask: _Ipv4Address | None = Field(default=None, description="Adapter subnet mask.")
     dhcp_enabled: bool | None = Field(default=None, description="If true, the adapter uses DHCP.")
+
+    @field_validator("mac_address")
+    @classmethod
+    def validate_mac_address(cls, v: str | None) -> str | None:
+        if v and not _MAC_ADDRESS.fullmatch(v):
+            raise ValueError(f"{v!r} is not a MAC address such as 00-13-CE-12-34-56")
+        return v
 
 
 class NetworkConfig(BaseModel):

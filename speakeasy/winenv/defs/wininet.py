@@ -1,8 +1,8 @@
 # Copyright (C) 2020 FireEye, Inc. All Rights Reserved.
 
 import ctypes as ct
+import re
 from typing import Annotated
-from urllib.parse import urlsplit
 
 from speakeasy.struct import EmuStruct, Ptr
 from speakeasy.winenv.defs.enums import WINHTTP_QUERY
@@ -26,6 +26,27 @@ INTERNET_SCHEME_FTP = 1
 INTERNET_SCHEME_GOPHER = 2
 INTERNET_SCHEME_HTTP = 3
 INTERNET_SCHEME_HTTPS = 4
+INTERNET_SCHEME_FILE = 5
+INTERNET_SCHEME_NEWS = 6
+INTERNET_SCHEME_MAILTO = 7
+INTERNET_SCHEME_JAVASCRIPT = 9
+INTERNET_SCHEME_VBSCRIPT = 10
+INTERNET_SCHEME_RES = 11
+
+INTERNET_SCHEMES = {
+    "ftp": INTERNET_SCHEME_FTP,
+    "gopher": INTERNET_SCHEME_GOPHER,
+    "http": INTERNET_SCHEME_HTTP,
+    "https": INTERNET_SCHEME_HTTPS,
+    "file": INTERNET_SCHEME_FILE,
+    "news": INTERNET_SCHEME_NEWS,
+    "mailto": INTERNET_SCHEME_MAILTO,
+    "javascript": INTERNET_SCHEME_JAVASCRIPT,
+    "vbscript": INTERNET_SCHEME_VBSCRIPT,
+    "res": INTERNET_SCHEME_RES,
+}
+# winhttp.h gives other values than wininet.h to INTERNET_SCHEME_HTTP and INTERNET_SCHEME_HTTPS
+WINHTTP_SCHEMES = {"http": 1, "https": 2}
 
 HTTP_STATUS_OK = "200"
 
@@ -41,8 +62,28 @@ HTTP_QUERY_HEADER_MASK = 0xFFFF
 
 SECURITY_FLAG_SECURE = 1
 
+ERROR_INTERNET_INVALID_URL = 12005
+ERROR_INTERNET_UNRECOGNIZED_SCHEME = 12006
 ERROR_HTTP_HEADER_NOT_FOUND = 12150
 ERROR_HTTP_INVALID_QUERY_REQUEST = 12154
+
+DEFAULT_PORTS = {"http": 80, "https": 443, "ftp": 21}
+
+URL_PATTERN = re.compile(
+    r"""
+    \s*
+    (?:(?P<Scheme>[A-Za-z][A-Za-z0-9+.-]+):)?
+    (?://
+        (?:(?P<UserName>[^/?#:]*)(?::(?P<Password>[^/?#]*))?@)?
+        (?P<HostName>\[[^/?#\]]*\]|[^/?#:]*)
+        (?::(?P<Port>[^/?#]*))?
+        (?=[/?#]|\Z)
+    )?
+    (?P<UrlPath>[^?#]*)
+    (?P<ExtraInfo>.*)
+    """,
+    re.VERBOSE | re.DOTALL,
+)
 
 HEADER_NAMES = {WINHTTP_QUERY.WINHTTP_QUERY_CONTENT_LENGTH: "Content-Length"}
 
@@ -83,34 +124,20 @@ def get_header_text(header_id, lines):
     return None
 
 
-def crack_url(url):
+def split_url(url: str) -> re.Match[str]:
     """
-    Split a URL into ``URL_COMPONENTS`` parts.
+    Split a URL into the groups of ``URL_PATTERN``, which have the names of the ``URL_COMPONENTS`` parts.
 
-    Returns:
-        The port and a mapping of component name (``Scheme``, ``HostName``, ``UrlPath``,
-        ``ExtraInfo``) to the text and its character offset in ``url``.
+    Each text matches. A scheme has two characters or more, because one letter is the drive of a path. White space
+    at the start and the end of the URL is not in a group.
     """
-    crack = urlsplit(url)
-    netloc_start = len(crack.scheme) + 1 if crack.scheme else 0
-    if url.startswith("//", netloc_start):
-        netloc_start += 2
-    host_start = netloc_start + len(crack.netloc.rsplit("@", 1)[0]) + 1 if "@" in crack.netloc else netloc_start
-    try:
-        port = crack.port
-    except ValueError:
-        port = None
-    host = url[host_start : netloc_start + len(crack.netloc)]
-    if port is not None:
-        host = host.rsplit(":", 1)[0]
-    else:
-        port = {"http": 80, "https": 443, "ftp": 21}.get(crack.scheme, 0)
-    path_start = netloc_start + len(crack.netloc)
-    extra_start = path_start + len(crack.path)
-    parts = {
-        "Scheme": (url[: len(crack.scheme)], 0),
-        "HostName": (host, host_start),
-        "UrlPath": (crack.path, path_start),
-        "ExtraInfo": (url[extra_start:], extra_start),
-    }
-    return port, parts
+    match = URL_PATTERN.match(url.rstrip())
+    assert match is not None
+    return match
+
+
+def get_url_port(port: str | None) -> int | None:
+    """Get the number of the ``Port`` group of a URL, or None if the URL has no valid port."""
+    if port and re.fullmatch("0*[0-9]{1,5}", port) and int(port[-5:]) <= 0xFFFF:
+        return int(port[-5:])
+    return None

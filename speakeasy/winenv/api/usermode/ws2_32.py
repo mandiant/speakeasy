@@ -1,6 +1,5 @@
 # Copyright (C) 2020 FireEye, Inc. All Rights Reserved.
 import re
-import struct
 from socket import htonl, htons, inet_aton, inet_ntoa, inet_ntop, inet_pton, ntohl, ntohs
 from typing import TYPE_CHECKING
 
@@ -215,6 +214,7 @@ class Ws2_32(api.ApiHandler):
         );
         """
         s, level, optname, optval, optlen = argv
+        optlen &= 0xFFFFFFFF
         rv = 0
 
         ctx.args["level"].display = decode(SOCKET_OPTION_LEVEL, level)
@@ -222,8 +222,10 @@ class Ws2_32(api.ApiHandler):
         ctx.args["optname"].display = decode(SOCKET_OPTION, optname)
 
         if optname in (SOCKET_OPTION.SO_RCVBUF, SOCKET_OPTION.SO_SNDBUF):
-            opt_val = self.mem_read(optval, optlen)
-            ctx.args["optval"].display = hex(struct.unpack("<I", opt_val)[0])
+            if not optval or not 4 <= optlen <= 0x7FFFFFFF:
+                emu.set_last_error(winsock.WSAEFAULT)
+                return winsock.SOCKET_ERROR
+            ctx.args["optval"].display = hex(self.read_dword(optval))
 
         return rv
 
@@ -738,8 +740,8 @@ class Ws2_32(api.ApiHandler):
         if pServiceName:
             service_name = self.read_string(pServiceName)
             ctx.args["pServiceName"].display = service_name
-            if service_name.isnumeric():
-                port = int(service_name)
+            if re.fullmatch("[0-9]{1,10}", service_name):
+                port = int(service_name) & 0xFFFF
             elif service_name in winsock.SERVICE_PORTS:
                 port = winsock.SERVICE_PORTS[service_name]
             else:
@@ -815,13 +817,15 @@ class Ws2_32(api.ApiHandler):
 
         ctx.args["level"].display = decode(SOCKET_OPTION_LEVEL, level)
 
-        opt_len = self.mem_read(optlen, 4)
-        opt_len = struct.unpack("<I", opt_len)[0]
+        opt_len = self.read_dword(optlen)
         ctx.args["optlen"].display = hex(opt_len)
 
         ctx.args["optname"].display = decode(SOCKET_OPTION, optname)
         if optname in (SOCKET_OPTION.SO_RCVBUF, SOCKET_OPTION.SO_SNDBUF):
-            opt_val = winsock.SOCK_BUF_SIZE
-            self.mem_write(optval, opt_val.to_bytes(opt_len, "little"))
+            if not optval or opt_len < 4:
+                emu.set_last_error(winsock.WSAEFAULT)
+                return winsock.SOCKET_ERROR
+            self.write_dword(optval, winsock.SOCK_BUF_SIZE)
+            self.write_dword(optlen, 4)
 
         return rv

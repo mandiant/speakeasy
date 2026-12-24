@@ -655,14 +655,15 @@ class Profiler:
 
     def record_dns_event(self, run, pos: TracePosition, domain, ip=""):
         """Record a DNS lookup. The profiler adds one event for each query and response in a run."""
+        response = ip or None
         for evt in run.events:
-            if isinstance(evt, NetDnsEvent) and evt.query == domain and evt.response == ip:
+            if isinstance(evt, NetDnsEvent) and evt.query == domain and evt.response == response:
                 return
 
         event = NetDnsEvent(
             pos=pos,
             query=domain,
-            response=ip if ip else None,
+            response=response,
         )
         run.add_event(event)
 

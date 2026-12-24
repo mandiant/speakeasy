@@ -1,7 +1,6 @@
 # Copyright (C) 2020 FireEye, Inc. All Rights Reserved.
 
 from typing import TYPE_CHECKING
-from urllib.parse import urlparse
 
 import speakeasy.winenv.arch as _arch
 import speakeasy.winenv.defs.windows.windows as windefs
@@ -11,6 +10,7 @@ from speakeasy.winenv.defs.enums import WINHTTP_ADDREQ_FLAG, WINHTTP_OPEN_REQUES
 from speakeasy.winenv.defs.lookup import decode
 
 from .. import api
+from .wininet import crack_url
 
 if TYPE_CHECKING:
     from speakeasy.windows.win32 import Win32Emulator
@@ -29,6 +29,14 @@ class WinHttp(api.ApiHandler):
         super().__init__(emu)
 
         self.netman: netman.NetworkManager = emu.get_network_manager()
+
+    def _read_string_array(self, address: int) -> list[str]:
+        """Read the strings of an array of string pointers that ends with NULL."""
+        strings = []
+        while string := self.read_ptr(address):
+            strings.append(self.read_wide_string(string))
+            address += self.get_ptr_size()
+        return strings
 
     @apihook("WinHttpOpen", argc=5, conv=_arch.CALL_CONV_STDCALL)
     def WinHttpOpen(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -82,6 +90,9 @@ class WinHttp(api.ApiHandler):
         if not wini:
             emu.set_last_error(windefs.ERROR_INVALID_HANDLE)
             return 0
+        if not pswzServerName:
+            emu.set_last_error(windefs.ERROR_INVALID_PARAMETER)
+            return 0
         sess = wini.new_session(pswzServerName, nServerPort, None, None, 0, 0, None)
         hdl = sess.get_handle()
         return hdl
@@ -103,7 +114,6 @@ class WinHttp(api.ApiHandler):
         pwszObjectName: int | str
         pwszVersion: int | str
         pwszReferrer: int | str
-        ppwszAcceptTypes: int | str
         hConnect, pwszVerb, pwszObjectName, pwszVersion, pwszReferrer, ppwszAcceptTypes, dwFlags = argv
 
         if pwszVerb:
@@ -119,8 +129,7 @@ class WinHttp(api.ApiHandler):
             pwszReferrer = self.read_mem_string(pwszReferrer, 2)
             ctx.args["pwszReferrer"].display = pwszReferrer
         if ppwszAcceptTypes:
-            ppwszAcceptTypes = self.read_mem_string(ppwszAcceptTypes, 2)
-            ctx.args["ppwszAcceptTypes"].display = ppwszAcceptTypes
+            ctx.args["ppwszAcceptTypes"].display = ", ".join(self._read_string_array(ppwszAcceptTypes))
 
         ctx.args["dwFlags"].display = decode(WINHTTP_OPEN_REQUEST_FLAGS, dwFlags)
 
@@ -290,44 +299,12 @@ class WinHttp(api.ApiHandler):
         );
         """
         pwszUrl, dwUrlLength, dwFlags, lpUrlComponents = argv
-        cw = 2  # Wide
-        rv = False
         # TODO : implement flags
-        # url = self.read_mem_string(pwszUrl, dwUrlLength)
-        if pwszUrl and lpUrlComponents:
-            url = self.read_mem_string(pwszUrl, cw)
-            ctx.args["pwszUrl"].display = url
-            rv = True
-
-            uc = inetdefs.URL_COMPONENTS(emu.get_ptr_size())
-            url_comp = self.mem_cast(uc, lpUrlComponents)
-
-            crack = urlparse(url)
-            if crack.scheme == "https":
-                url_comp.nScheme = inetdefs.INTERNET_SCHEME_HTTPS
-            elif crack.scheme == "http":
-                url_comp.nScheme = inetdefs.INTERNET_SCHEME_HTTP
-            port, parts = inetdefs.crack_url(url)
-            url_comp.nPort = port
-            for part, (text, offset) in parts.items():
-                length = getattr(url_comp, f"dw{part}Length")
-                if not length:
-                    continue
-                buf = getattr(url_comp, f"lpsz{part}")
-                if buf:
-                    if length <= len(text):
-                        setattr(url_comp, f"dw{part}Length", len(text) + 1)
-                        self.mem_write(lpUrlComponents, url_comp.get_bytes())
-                        emu.set_last_error(windefs.ERROR_INSUFFICIENT_BUFFER)
-                        return False
-                    self.write_mem_string(text, buf, cw)
-                else:
-                    setattr(url_comp, f"lpsz{part}", pwszUrl + offset * cw)
-                setattr(url_comp, f"dw{part}Length", len(text))
-
-            self.mem_write(lpUrlComponents, url_comp.get_bytes())
-
-        return rv
+        if not pwszUrl or not lpUrlComponents:
+            return False
+        url = self.read_mem_string(pwszUrl, 2)
+        ctx.args["pwszUrl"].display = url
+        return crack_url(self, url, pwszUrl, lpUrlComponents, 2, is_winhttp=True)
 
     @apihook("WinHttpAddRequestHeaders", argc=4, conv=_arch.CALL_CONV_STDCALL)
     def WinHttpAddRequestHeaders(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):

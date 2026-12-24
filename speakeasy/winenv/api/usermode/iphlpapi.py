@@ -39,9 +39,11 @@ class Iphlpapi(api.ApiHandler):
         rv = 0
 
         adapters = emu.config.network.adapters
-        adapter_count = len(adapters)
+        if not adapters:
+            return windefs.ERROR_NO_DATA
 
-        size = self.iphlpapi_types.IP_ADAPTER_INFO(emu.get_ptr_size()).sizeof()
+        entry_size = self.iphlpapi_types.IP_ADAPTER_INFO(emu.get_ptr_size()).sizeof()
+        size = entry_size * len(adapters)
         if not AdapterInfo or self.read_dword(SizePointer) < size:
             self.write_dword(SizePointer, size)
             return windefs.ERROR_BUFFER_OVERFLOW
@@ -49,8 +51,10 @@ class Iphlpapi(api.ApiHandler):
         for index, adapter in enumerate(adapters):
             adapter_info = self.iphlpapi_types.IP_ADAPTER_INFO(emu.get_ptr_size())
 
-            adapter_info.AdapterName = encode_ansi(adapter.name or "")
-            adapter_info.Description = encode_ansi(adapter.description or "")
+            name = encode_ansi(adapter.name or "")
+            description = encode_ansi(adapter.description or "")
+            adapter_info.AdapterName = name[: iphlpapi_types.MAX_ADAPTER_NAME_LENGTH]
+            adapter_info.Description = description[: iphlpapi_types.MAX_ADAPTER_DESCRIPTION_LENGTH]
             adapter_info.AddressLength = 6
             adapter_info.Address = binascii.unhexlify((adapter.mac_address or "00-00-00-00-00-00").replace("-", ""))
             adapter_info.Type = iphlpapi_types.get_adapter_type(adapter.type)
@@ -58,13 +62,9 @@ class Iphlpapi(api.ApiHandler):
             adapter_info.IpAddressList.IpMask = (adapter.subnet_mask or "").encode("utf-8")
             adapter_info.DhcpEnabled = int(bool(adapter.dhcp_enabled))
 
-            if index < adapter_count - 1:
-                ptr_next = self.mem_alloc(adapter_info.sizeof(), tag="api.struct.IP_ADAPTER_INFO")
-            else:
-                ptr_next = 0
-
-            adapter_info.Next = ptr_next
-            self.mem_write(AdapterInfo, self.get_bytes(adapter_info))
-            AdapterInfo = ptr_next
+            address = AdapterInfo + index * entry_size
+            if index < len(adapters) - 1:
+                adapter_info.Next = address + entry_size
+            self.mem_write(address, self.get_bytes(adapter_info))
 
         return rv

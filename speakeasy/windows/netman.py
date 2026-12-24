@@ -7,7 +7,6 @@ import os
 from io import BytesIO
 from socket import inet_aton
 from typing import TYPE_CHECKING, TypeVar
-from urllib.parse import ParseResult, urlparse
 
 from speakeasy.errors import NetworkEmuError
 from speakeasy.profiler_events import NetTrafficProtocol, NetTrafficType
@@ -15,7 +14,7 @@ from speakeasy.windows.handles import HandleTable
 from speakeasy.winenv.defs.enums import INTERNET_FLAGS, SOCKET_TYPE
 
 if TYPE_CHECKING:
-    from speakeasy.config import DnsConfig, NetworkConfig
+    from speakeasy.config import DnsConfig, FileEntry, NetworkConfig
     from speakeasy.windows.winemu import WindowsEmulator
 
 SOCKET_PROTOCOLS: dict[int, NetTrafficProtocol] = {
@@ -48,6 +47,16 @@ def normalize_response_path(path):
     return path
 
 
+def read_entry_data(entry: FileEntry) -> bytes:
+    """Get the data of a response entry: the contents of its host file, or its byte fill."""
+    if entry.byte_fill:
+        return bytes([int(entry.byte_fill.byte, 16)]) * entry.byte_fill.size
+    if not entry.path:
+        return b""
+    with open(normalize_response_path(entry.path), "rb") as f:
+        return f.read()
+
+
 class Socket:
     """Represents a Windows network socket."""
 
@@ -75,13 +84,8 @@ class Socket:
 
     def fill_recv_queue(self, responses):
         for resp in responses:
-            mode = getattr(resp, "mode", "") or ""
-            if mode.lower() == "default":
-                default_resp_path = getattr(resp, "path", None)
-                if default_resp_path:
-                    default_resp_path = normalize_response_path(default_resp_path)
-                    with open(default_resp_path, "rb") as f:
-                        self.curr_packet = BytesIO(f.read())
+            if resp.mode == "default":
+                self.curr_packet = BytesIO(read_entry_data(resp))
 
     def get_recv_data(self, size, peek=False):
         data = self.curr_packet.read(size)
@@ -116,7 +120,9 @@ class WininetRequest(WininetComponent):
         else:
             self.verb = verb.lower()
 
-        self.objname: ParseResult = urlparse(objname or "")
+        path, mark, query = (objname or "").partition("#")[0].partition("?")
+        self.path: str = path
+        self.query: str = mark + query
 
         self.session: WininetSession = session
 
@@ -142,9 +148,14 @@ class WininetRequest(WininetComponent):
         # WINHTTP_FLAG_SECURE has the same value, so this test is also correct for WinHTTP requests
         return bool(self.flags & INTERNET_FLAGS.INTERNET_FLAG_SECURE)
 
+    def get_target(self) -> str:
+        """Get the path and the query of the request line. As in WinINet, the path starts with ``/``."""
+        slash = "" if self.path.startswith(("/", "*")) else "/"
+        return slash + self.path + self.query
+
     def format_http_request(self, headers=None):
         request_string = ""
-        action = f"{self.verb.upper()} {self.objname.path} {self.ver.upper()}\n"
+        action = f"{self.verb.upper()} {self.get_target()} {self.ver.upper()}\n"
 
         request_string += action
         if headers:
@@ -199,37 +210,12 @@ class WininetRequest(WininetComponent):
         if not resps:
             raise NetworkEmuError("No HTTP responses supplied")
 
-        self.response = None
-        default_resp_path = None
-        for res in resps:
-            verb = res.verb or ""
-            if verb.lower() == self.verb:
-                resp_files = res.files
-                if resp_files:
-                    for file in resp_files:
-                        mode = file.mode
-                        if mode == "by_ext":
-                            ext = getattr(file, "ext", "") or ""
-                            fn, obj_ext = os.path.splitext(self.objname.path)
-
-                            if ext.lower().strip(".") == obj_ext.lower().strip("."):
-                                path = getattr(file, "path", None)
-                                if path:
-                                    path = normalize_response_path(path)
-                                    with open(path, "rb") as f:
-                                        self.response = BytesIO(f.read())
-                        elif mode == "default":
-                            default_resp_path = getattr(file, "path", None)
-                            if default_resp_path:
-                                default_resp_path = normalize_response_path(default_resp_path)
-
-                    if not self.response and default_resp_path:
-                        with open(default_resp_path, "rb") as f:
-                            self.response = BytesIO(f.read())
-
-        if self.response is None:
-            self.response = BytesIO(b"")
-
+        files = [file for res in resps if (res.verb or "").lower() == self.verb for file in res.files]
+        ext = os.path.splitext(self.path.partition(";")[0])[1].removeprefix(".").lower()
+        entry = next((file for file in files if file.mode == "by_ext" and file.ext == ext), None)
+        if entry is None:
+            entry = next((file for file in files if file.mode == "default"), None)
+        self.response = BytesIO(read_entry_data(entry) if entry else b"")
         return self.response
 
 
@@ -324,7 +310,7 @@ class NetworkManager:
                     return f.read()
 
         txts = self.dns.txt
-        txt = [t for t in txts if (t.name or "") == domain]
+        txt = [t for t in txts if (t.name or "").lower() == domain.lower()]
         if txt:
             return _read_txt_data(txt[0])
         txt = [t for t in txts if (t.name or "") == "default"]
@@ -421,11 +407,11 @@ class NetworkManager:
         req_str = req.format_http_request(headers=headers)
         self.record_http_request(srv, req.get_port(), headers=req_str, body=body, secure=req.is_secure())
 
-    def open_url(self, inst, url, server, port, headers, flags, ctx, secure=False):
-        """Open a session and a GET request for a URL, and return the request."""
+    def open_url(self, inst, objname, server, port, headers, flags, ctx, secure=False):
+        """Open a session and a GET request for an object name, and return the request."""
         self.record_http_request(server, port, headers=headers, secure=secure)
         sess = inst.new_session(server, port, "", "", "", flags, ctx)
-        return sess.new_request("GET", url, None, None, None, flags, ctx)
+        return sess.new_request("GET", objname, None, None, None, flags, ctx)
 
     def close_socket(self, fd) -> bool:
         """Close a socket handle. Return False if the socket handle is not open."""
