@@ -330,7 +330,7 @@ class NetworkManager:
                     return f.read()
 
         txts = self.dns.txt
-        txt = [t for t in txts if (t.name or "") == domain]
+        txt = [t for t in txts if (t.name or "").lower() == domain.lower()]
         if txt:
             return _read_txt_data(txt[0])
         txt = [t for t in txts if (t.name or "") == "default"]

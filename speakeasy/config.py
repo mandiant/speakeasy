@@ -498,6 +498,12 @@ class DnsConfig(BaseModel):
         description="Host files that give the TXT records.",
     )
 
+    @field_validator("names")
+    @classmethod
+    def lowercase_names(cls, v: dict[str, str]) -> dict[str, str]:
+        # DNS names are not case-sensitive. A later name wins over an earlier name that differs only in case.
+        return {name.lower(): address for name, address in v.items()}
+
 
 class HttpResponseConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
