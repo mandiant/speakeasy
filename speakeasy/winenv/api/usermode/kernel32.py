@@ -28,6 +28,7 @@ from speakeasy.winenv import codepage
 from speakeasy.winenv.defs.enums import (
     COMPUTER_NAME_FORMAT,
     CREATE_TOOLHELP_SNAPSHOT_FLAGS,
+    ENUM_DATE_FORMATS_FLAGS,
     FILE_ACCESS_FLAGS,
     FILE_CREATION_DISPOSITION,
     GET_FILEEX_INFO_LEVELS,
@@ -35,6 +36,7 @@ from speakeasy.winenv.defs.enums import (
     PAGE_PROTECTION_FLAGS,
     PROCESS_CREATION_FLAGS,
     THREAD_CREATION_FLAGS,
+    TIME_FORMAT_FLAGS,
 )
 from speakeasy.winenv.defs.lookup import decode, decode_flags
 from speakeasy.winenv.defs.nt import ddk
@@ -7431,6 +7433,8 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             LPTSTR lpDateStr,
             int cchDate
         );
+
+        Each locale has the formats of en-US.
         """
         Locale, dwFlags, lpDate, lpFormat, lpDateStr, cchDate = argv
 
@@ -7442,9 +7446,10 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             date_format = self.read_mem_string(lpFormat, cw)
             if date_format:
                 ctx.args["lpFormat"].display = date_format
+        elif dwFlags & ENUM_DATE_FORMATS_FLAGS.DATE_LONGDATE:
+            date_format = "dddd, MMMM d, yyyy"
         else:
-            # Using this as default; TODO: use proper string based on locale
-            date_format = "MM/dd/yyyy"
+            date_format = "M/d/yyyy"
 
         try:
             if lpDate:
@@ -7543,6 +7548,8 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             LPTSTR lpTimeStr,
             int cchTime
         );
+
+        Each locale has the formats of en-US. The flags have no effect on lpFormat.
         """
         Locale, dwFlags, lpTime, lpFormat, lpTimeStr, cchTime = argv
 
@@ -7555,8 +7562,11 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             if time_format:
                 ctx.args["lpFormat"].display = time_format
         else:
-            # Using this as default; TODO: use proper string based on locale
-            time_format = "hh:mm:ss"
+            time_format = "H" if dwFlags & TIME_FORMAT_FLAGS.TIME_FORCE24HOURFORMAT else "h"
+            if not dwFlags & TIME_FORMAT_FLAGS.TIME_NOMINUTESORSECONDS:
+                time_format += ":mm" if dwFlags & TIME_FORMAT_FLAGS.TIME_NOSECONDS else ":mm:ss"
+            if not dwFlags & TIME_FORMAT_FLAGS.TIME_NOTIMEMARKER:
+                time_format += " tt"
 
         try:
             if lpTime:
