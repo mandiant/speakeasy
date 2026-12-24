@@ -8347,13 +8347,15 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             int nDenominator
         );
         """
-        nNumber, nNumerator, nDenominator = argv
-        try:
-            if nDenominator == 0:
-                return 0
-            return int((nNumber * nNumerator) / nDenominator)
-        except Exception:
-            return 0
+        nNumber, nNumerator, nDenominator = (ct.c_int32(arg).value for arg in argv)
+        if nDenominator == 0:
+            return -1
+        product = nNumber * nNumerator
+        # The result rounds to the nearest integer, and a half rounds away from zero.
+        result = (abs(product) + abs(nDenominator) // 2) // abs(nDenominator)
+        if (product < 0) != (nDenominator < 0):
+            result = -result
+        return result if -0x80000000 <= result <= 0x7FFFFFFF else -1
 
     @apihook("GlobalAddAtomA", argc=1)
     def GlobalAddAtomA(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
