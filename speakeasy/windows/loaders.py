@@ -747,10 +747,12 @@ class PeLoader:
                 raise ValueError("PE section extends beyond the image")
 
         relocations = None
-        if getattr(pe, "DIRECTORY_ENTRY_BASERELOC", None):
+        # pefile also returns a block that is smaller than its header, for example for a table of zeros.
+        blocks = [block for block in getattr(pe, "DIRECTORY_ENTRY_BASERELOC", ()) if block.struct.SizeOfBlock >= 8]
+        if blocks:
             relocations = [
                 BaseRelocation(entry.rva, entry.type)
-                for block in pe.DIRECTORY_ENTRY_BASERELOC
+                for block in blocks
                 for entry in block.entries
                 if entry.type != IMAGE_REL_BASED_ABSOLUTE
             ]
