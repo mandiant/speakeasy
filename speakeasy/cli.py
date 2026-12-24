@@ -26,6 +26,8 @@ from speakeasy.version import __version__
 logger = logging.getLogger("speakeasy.cli")
 
 CHILD_EXIT_GRACE = 5
+# Seconds that the child has for its start and the load of the input, which limits.total_time does not count.
+CHILD_START_GRACE = 10
 # The wait for a result checks at this interval if the child still runs. A child sends its result before it
 # exits, so a short wait after its exit gets the result.
 CHILD_POLL_INTERVAL = 0.1
@@ -258,7 +260,8 @@ def run_main(parser: argparse.ArgumentParser, args: argparse.Namespace, config_s
     # The CLI limit stops a child process that hangs in Python code, so it must not stop the child before the
     # emulator limits do. limits.per_run_time applies to each run and the queue can hold any number of runs, so only
     # limits.total_time bounds all runs. When it is 0, the CLI does not stop the child.
-    wall_limit = validated.limits.total_time
+    total_time = validated.limits.total_time
+    wall_limit = total_time + CHILD_START_GRACE if total_time else 0
 
     if target and not os.path.isfile(target):
         parser.error(f"Target file not found: {target}")

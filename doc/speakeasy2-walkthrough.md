@@ -226,7 +226,7 @@ In one terminal, run `speakeasy -t sample.dll --gdb --gdb-port 1234` and wait fo
 
 ## Time limits across runs
 
-`limits.per_run_time` limits the active time of each run. `limits.total_time` limits the active time of all runs of one call, such as `run_module`. Retry loops and waits in the run queue cannot make emulation run longer than these limits. The CLI also stops the emulation process after `limits.total_time`, if it is not 0. See [CLI execution controls](cli-execution-controls.md).
+`limits.per_run_time` limits the active time of each run. `limits.total_time` limits the active time of all runs of one call, such as `run_module`. Retry loops and waits in the run queue cannot make emulation run longer than these limits. The CLI also stops the emulation process 10 seconds after `limits.total_time`, if it is not 0. See [CLI execution controls](cli-execution-controls.md).
 
 ## Related docs
 
