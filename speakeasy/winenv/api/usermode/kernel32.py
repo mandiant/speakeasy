@@ -4,6 +4,7 @@ import ctypes as ct
 import datetime
 import ntpath
 import os
+import re
 import string
 import struct
 import zlib
@@ -74,6 +75,8 @@ EN_US_LOCALE_NUMBERS: dict[int, int] = {
 NORM_IGNORECASE = 0x1
 MOVEFILE_REPLACE_EXISTING = 0x1
 MOVEFILE_DELAY_UNTIL_REBOOT = 0x4
+
+INTEGER_ATOM_NAME = re.compile(r"#[0-9]+")
 
 DUPLICATE_CLOSE_SOURCE = 0x1
 
@@ -2387,15 +2390,18 @@ class Kernel32(ExceptionApis, api.ApiHandler):
                 elif not ntpath.splitext(path)[1]:
                     path += ".dll"
                 mods = [mod for mod in mods if mod.emu_path.lower() == path.lower()]
-                return mods[0].base if mods else 0
-            sname, _ = os.path.splitext(lib)
-            sname = winemu.normalize_dll_name(sname)
-            for mod in mods:
-                img = ntpath.basename(mod.emu_path)
-                fname, _ = os.path.splitext(img)
-                if fname.lower() == sname.lower():
-                    rv = mod.base
-                    break
+                rv = mods[0].base if mods else 0
+            else:
+                sname, _ = os.path.splitext(lib)
+                sname = winemu.normalize_dll_name(sname)
+                for mod in mods:
+                    img = ntpath.basename(mod.emu_path)
+                    fname, _ = os.path.splitext(img)
+                    if fname.lower() == sname.lower():
+                        rv = mod.base
+                        break
+            if not rv:
+                emu.set_last_error(windefs.ERROR_MOD_NOT_FOUND)
 
         return rv
 
@@ -2714,10 +2720,9 @@ class Kernel32(ExceptionApis, api.ApiHandler):
 
         s = self.read_mem_string(lpString2, cw)
         ctx.args["lpString2"].display = s
-        s = s[: iMaxLength - 1]
-        s += "\x00"
-
-        self.write_mem_string(s, lpString1, cw)
+        iMaxLength &= 0xFFFFFFFF
+        if iMaxLength:
+            self.write_mem_string(s[: iMaxLength - 1] + "\x00", lpString1, cw)
         return lpString1
 
     @apihook("lstrcpy", argc=2)
@@ -3167,8 +3172,11 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         cw = self.get_char_width(ctx)
         rv = 0
 
-        if lpFileName:
-            fn = self.read_mem_string(lpFileName, cw)
+        name = self.read_mem_string(lpFileName, cw) if lpFileName else ""
+        if name:
+            fn = ntpath.normpath(ntpath.join(emu.get_cd(), name))
+            if name.endswith(("\\", "/")) and not fn.endswith("\\"):
+                fn += "\\"
             bn = ntpath.basename(fn)
 
             offset = len(fn) - len(bn)
@@ -5323,10 +5331,8 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         """
         Destination, ExChange, Comperand = argv
 
-        dest_bytes = self.mem_read(Destination, 4)
-        dest = int.from_bytes(dest_bytes, "little")
-
-        if dest == Comperand:
+        dest = self.read_dword(Destination)
+        if dest == Comperand & 0xFFFFFFFF:
             self.write_dword(Destination, ExChange)
 
         return dest
@@ -5340,13 +5346,8 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         );
         """
         Target, Value = argv
-        tgt = self.mem_read(Target, 4)
-        tgt = int.from_bytes(tgt, "little")
-
-        val = (Value).to_bytes(4, byteorder="little")
-
-        self.mem_write(Target, val)
-
+        tgt = self.read_dword(Target)
+        self.write_dword(Target, Value)
         return tgt
 
     @apihook("CreateNamedPipe", argc=8)
@@ -6306,7 +6307,7 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             cw = self.get_char_width(ctx)
             path_str = self.read_mem_string(lpPathName, cw)
             ctx.args["lpPathName"].display = path_str
-            emu.set_cd(path_str)
+            emu.set_cd(emu.get_file_manager().get_full_path(path_str))
 
         return True
 
@@ -6894,7 +6895,7 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             return 0
 
         ctx.args["lpString"].display = s
-        if s[0] == "#" and int(s[1:]) < ATOM_RESERVED:
+        if INTEGER_ATOM_NAME.fullmatch(s) and int(s[1:]) < ATOM_RESERVED:
             return int(s[1:])
 
         return self.add_local_atom(s)
@@ -6915,7 +6916,7 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             return 0
 
         ctx.args["lpString"].display = s
-        if s[0] == "#" and int(s[1:]) < ATOM_RESERVED:
+        if INTEGER_ATOM_NAME.fullmatch(s) and int(s[1:]) < ATOM_RESERVED:
             return int(s[1:])
 
         atom = self.find_local_atom(s)

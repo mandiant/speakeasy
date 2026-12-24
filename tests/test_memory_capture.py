@@ -100,15 +100,15 @@ def test_heap_block_captured(config):
 
 
 def test_untagged_api_allocation_captured(config):
-    text_value = "allocated by an API handler".encode("utf-16le")
+    hostname = config["system"]["hostname"].encode("utf-16le")
 
     def text(base, iat):
-        code = b"\x68" + struct.pack("<I", len(text_value) // 2)  # push length
-        code += b"\x68" + struct.pack("<I", base + 0x2000)  # push .data
-        code += b"\xff\x15" + struct.pack("<I", base + iat["oleaut32.dll", "SysAllocStringLen"])
+        code = b"\x68" + struct.pack("<I", base + 0x2000)  # push .data
+        code += b"\x6a\x64\x6a\x00"  # push 100; push 0
+        code += b"\xff\x15" + struct.pack("<I", base + iat["netapi32.dll", "NetWkstaGetInfo"])
         return code + b"\xc3"
 
-    data, _ = build_pe(32, text=text, data=text_value, imports={"oleaut32.dll": ["SysAllocStringLen"]})
+    data, _ = build_pe(32, text=text, data=bytes(4), imports={"netapi32.dll": ["NetWkstaGetInfo"]})
     config["memory"]["final_contents"] = True
     with Speakeasy(config=config) as se:
         se.run_module(se.load_module(data=data))
@@ -117,7 +117,7 @@ def test_untagged_api_allocation_captured(config):
     untagged = [r for r in report.runs[0].memory.layout if r.tag is None and r.module is None]
     assert untagged
     assert all(r.data_ref for r in untagged)
-    assert any(text_value in get_region_contents(report, r) for r in untagged)
+    assert any(hostname in get_region_contents(report, r) for r in untagged)
 
 
 def test_static_tls_data_captured(config):

@@ -25,7 +25,7 @@ def write_dll_version(handler: api.ApiHandler, pdvi: int, major: int, minor: int
     Fill the DLLVERSIONINFO or DLLVERSIONINFO2 at ``pdvi`` the way DllGetVersion
     does, and return the HRESULT. The size in cbSize selects the structure.
     """
-    size = handler.read_dword(pdvi)
+    size = handler.read_dword(pdvi) if pdvi else 0
     if size not in (20, 32):
         return windefs.E_INVALIDARG
     data = struct.pack("<IIII", major, minor, build, DLLVER_PLATFORM_NT)
@@ -264,6 +264,9 @@ class Shell32(api.ApiHandler):
         );
         """
         (pExecInfo,) = argv
+        if not pExecInfo:
+            emu.set_last_error(windefs.ERROR_INVALID_PARAMETER)
+            return False
 
         sei = shell32_defs.SHELLEXECUTEINFOA(emu.get_ptr_size())
         sei_struct = self.mem_cast(sei, pExecInfo)
@@ -329,12 +332,13 @@ class Shell32(api.ApiHandler):
 
         ptrsize = emu.get_ptr_size()
 
-        split = split_command_line(cl)
+        # For an empty command line, the only argument is the path of the program.
+        split = split_command_line(cl) if cl else [emu.get_current_process().path]
         nargs = len(split)
 
         # Get the total size we need
         size = (len(split) + 1) * ptrsize
-        size += (len(cl) * cw) + (len(split) * cw)
+        size += sum(len(arg) + 1 for arg in split) * cw
 
         # Allocate the array
         buf = self.heap_alloc(size, heap="CommandLineToArgv")
@@ -380,6 +384,8 @@ class Shell32(api.ApiHandler):
         csidl &= ~shell32_defs.CSIDL_FLAG_MASK
         if csidl in shell32_defs.CSIDL:
             ctx.args["csidl"].display = shell32_defs.CSIDL[csidl]
+        if not pszPath:
+            return windefs.E_INVALIDARG
         path = self.get_folder_path(emu, csidl)
         emu.write_mem_string(path, pszPath, self.get_char_width(ctx))
         return 0
@@ -501,6 +507,8 @@ class Shell32(api.ApiHandler):
         );
         """
         rfid, dwFlags, hToken, ppszPath = argv
+        if not rfid or not ppszPath:
+            return windefs.E_INVALIDARG
         guid, folder = self.get_known_folder(emu, rfid)
         ctx.args["rfid"].display = folder[0] if folder else guid
         ptr = 0
@@ -508,8 +516,7 @@ class Shell32(api.ApiHandler):
             path = (folder[1] + "\x00").encode("utf-16le")
             ptr = self.mem_alloc(len(path), tag="api.SHGetKnownFolderPath")
             self.mem_write(ptr, path)
-        if ppszPath:
-            self.write_ptr(ppszPath, ptr)
+        self.write_ptr(ppszPath, ptr)
         return windefs.S_OK if folder else windefs.E_FILE_NOT_FOUND
 
     @apihook("DllGetVersion", argc=1)

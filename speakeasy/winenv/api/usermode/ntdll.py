@@ -293,27 +293,12 @@ class Ntdll(ExceptionApis, api.ApiHandler):
 
         hmod = emu.load_library(lib)
 
-        flags = {
-            0x1: "DONT_RESOLVE_DLL_REFERENCES",
-            0x10: "LOAD_IGNORE_CODE_AUTHZ_LEVEL",
-            0x2: "LOAD_LIBRARY_AS_DATAFILE",
-            0x40: "LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE",
-            0x20: "LOAD_LIBRARY_AS_IMAGE_RESOURCE",
-            0x200: "LOAD_LIBRARY_SEARCH_APPLICATION_DIR",
-            0x1000: "LOAD_LIBRARY_SEARCH_DEFAULT_DIRS",
-            0x100: "LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR",
-            0x800: "LOAD_LIBRARY_SEARCH_SYSTEM32",
-            0x400: "LOAD_LIBRARY_SEARCH_USER_DIRS",
-            0x8: "LOAD_WITH_ALTERED_SEARCH_PATH",
-        }
-
-        pretty_flags = " | ".join([name for bit, name in flags.items() if DllCharacteristics & bit])
-
         if DllPath:
             ctx.args["DllPath"].display = self.read_mem_string(DllPath, 2)
 
         ctx.args["DllName"].display = req_lib
-        ctx.args["DllCharacteristics"].display = pretty_flags
+        if DllCharacteristics:
+            ctx.args["DllCharacteristics"].display = hex(self.read_dword(DllCharacteristics))
 
         if not hmod:
             STATUS_DLL_NOT_FOUND = 0xC0000135

@@ -270,6 +270,8 @@ class Shlwapi(api.ApiHandler):
         );
         """
         (pszPath,) = argv
+        if not pszPath:
+            return 0
         cw = self.get_char_width(ctx)
         s = self.read_mem_string(pszPath, cw)
         ctx.args["pszPath"].display = s

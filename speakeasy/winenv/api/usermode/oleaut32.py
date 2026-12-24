@@ -8,6 +8,8 @@ from .. import api
 if TYPE_CHECKING:
     from speakeasy.windows.win32 import Win32Emulator
 
+MAX_BSTR_SIZE = 0x7FFFFFFF
+
 
 class OleAut32(api.ApiHandler):
     name = "oleaut32"
@@ -16,6 +18,25 @@ class OleAut32(api.ApiHandler):
 
     def __init__(self, emu):
         super().__init__(emu)
+
+    def alloc_bstr(self, size: int, source: int = 0) -> int:
+        """
+        Allocate a BSTR: ``size`` in 4 bytes, then the data, to which the BSTR points, and a NUL.
+
+        Copy the data from the address ``source`` if it is not 0. Return 0 if there is no free memory.
+        """
+        # https://docs.microsoft.com/en-us/previous-versions/windows/desktop/automat/bstr
+        addr: int = self.heap_alloc(4 + size + 2, heap="SysAllocString") if size <= MAX_BSTR_SIZE else 0
+        if not addr:
+            return 0
+        data = self.mem_read(source, size) if source and size else b""
+        self.mem_write(addr, struct.pack("<I", size) + data)
+        self.mem_write(addr + 4 + size, b"\x00\x00")
+        return addr + 4
+
+    def free_bstr(self, bstr: int) -> None:
+        if bstr:
+            self.heap_free(bstr - 4)
 
     @apihook("SysAllocString", argc=1, ordinal=2)
     def SysAllocString(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -30,18 +51,7 @@ class OleAut32(api.ApiHandler):
 
         alloc_str = self.read_mem_string(psz, 2)
         ctx.args["psz"].display = alloc_str
-        alloc_str += "\x00"
-        ws = alloc_str.encode("utf-16le")
-        ws_len = len(ws)
-
-        # https://docs.microsoft.com/en-us/previous-versions/windows/desktop/automat/bstr
-        bstr_len = 4 + ws_len
-        bstr = self.mem_alloc(bstr_len)
-        bstr_bytes = struct.pack("<I", ws_len - 2) + ws
-
-        self.mem_write(bstr, bstr_bytes)
-
-        return bstr + 4
+        return self.alloc_bstr(len(alloc_str.encode("utf-16le")), psz)
 
     @apihook("SysAllocStringLen", argc=2, ordinal=4)
     def SysAllocStringLen(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -52,20 +62,12 @@ class OleAut32(api.ApiHandler):
         );
         """
         strIn, ui = argv
+        size = (ui & 0xFFFFFFFF) * 2
 
-        ws_len = (ui + 1) * 2
-        bstr = self.mem_alloc(4 + ws_len)
-
-        if not strIn:
-            bstr_bytes = struct.pack("<I", ui * 2)
-        else:
-            ws = self.mem_read(strIn, ui * 2)
-            ctx.args["strIn"].display = ws.decode("utf-16le", errors="replace")
-            bstr_bytes = struct.pack("<I", ui * 2) + ws + b"\x00\x00"
-
-        self.mem_write(bstr, bstr_bytes)
-
-        return bstr + 4
+        bstr = self.alloc_bstr(size, strIn)
+        if bstr and strIn:
+            ctx.args["strIn"].display = self.mem_read(bstr, size).decode("utf-16le", errors="replace")
+        return bstr
 
     @apihook("SysAllocStringByteLen", argc=2, ordinal=150)
     def SysAllocStringByteLen(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -76,12 +78,7 @@ class OleAut32(api.ApiHandler):
         );
         """
         psz, len = argv
-
-        data = self.mem_read(psz, len) if psz else b"\x00" * len
-        bstr = self.mem_alloc(4 + len + 2)
-        self.mem_write(bstr, struct.pack("<I", len) + data + b"\x00\x00")
-
-        return bstr + 4
+        return self.alloc_bstr(len & 0xFFFFFFFF, psz)
 
     @apihook("SysReAllocStringLen", argc=3, ordinal=5)
     def SysReAllocStringLen(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -96,14 +93,14 @@ class OleAut32(api.ApiHandler):
         if not pbstr:
             return 0
 
-        ws = b"\x00" * (len * 2)
+        size = (len & 0xFFFFFFFF) * 2
+        bstr = self.alloc_bstr(size, psz)
+        if not bstr:
+            return 0
         if psz:
-            ws = self.mem_read(psz, len * 2)
-            ctx.args["psz"].display = ws.decode("utf-16le", errors="replace")
-
-        bstr = self.mem_alloc(4 + len * 2 + 2)
-        self.mem_write(bstr, struct.pack("<I", len * 2) + ws + b"\x00\x00")
-        self.write_ptr(pbstr, bstr + 4)
+            ctx.args["psz"].display = self.mem_read(bstr, size).decode("utf-16le", errors="replace")
+        self.free_bstr(self.read_ptr(pbstr))
+        self.write_ptr(pbstr, bstr)
 
         return 1
 
@@ -116,6 +113,7 @@ class OleAut32(api.ApiHandler):
         """
         if argv[0]:
             ctx.args["bstrString"].display = self.read_wide_string(argv[0])
+            self.free_bstr(argv[0])
 
     @apihook("SysStringLen", argc=1, ordinal=7)
     def SysStringLen(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):

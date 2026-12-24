@@ -194,6 +194,8 @@ class Ole32(api.ApiHandler):
         );
         """
         rclsid, lplpsz = argv
+        if not rclsid or not lplpsz:
+            return windefs.E_INVALIDARG
         rv = windefs.S_OK
 
         guid = self.mem_read(rclsid, self.sizeof(windefs.GUID()))
@@ -204,8 +206,7 @@ class Ole32(api.ApiHandler):
         ptr = self.mem_alloc(len(u), tag="api.StringFromCLSID")
         self.mem_write(ptr, u)
 
-        if lplpsz:
-            self.write_ptr(lplpsz, ptr)
+        self.write_ptr(lplpsz, ptr)
 
         return rv
 
@@ -218,8 +219,10 @@ class Ole32(api.ApiHandler):
         );
         """
         lpszProgID, lpclsid = argv
+        if not lpszProgID or not lpclsid:
+            return windefs.E_INVALIDARG
 
-        progid = self.read_mem_string(lpszProgID, 2) if lpszProgID else ""
+        progid = self.read_mem_string(lpszProgID, 2)
         clsid = comdefs.PROGID_CLSIDS.get(progid.lower())
         if clsid is None:
             self.mem_write(lpclsid, b"\x00" * 16)
