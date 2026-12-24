@@ -314,6 +314,7 @@ class FileManager:
         ``(name, is_dir)`` tuple. The method synthesizes directory entries from the
         configured file paths.
         """
+        search = search.replace("/", "\\")
         search_dir = ntpath.dirname(search)
         pattern = ntpath.basename(search)
         if not pattern:
