@@ -90,9 +90,12 @@ def _write_u32(emu, address: int, value: int) -> None:
 
 
 def exception_list(emu) -> int:
-    """The head of the thread's registration chain, at fs:[0]."""
+    """The head of the thread's registration chain, at fs:[0], or 0 for a thread without a TEB, as in kernel mode."""
     thread = emu.get_current_thread()
-    return thread.get_teb().read_back().object.NtTib.ExceptionList if thread else 0
+    if thread is None or thread.teb is None:
+        return 0
+    head: int = thread.get_teb().read_back().object.NtTib.ExceptionList
+    return head
 
 
 def registrations(emu) -> Iterator[tuple[int, int, int]]:

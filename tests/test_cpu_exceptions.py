@@ -230,6 +230,23 @@ def test_division_helper_in_a_system_thread_reports_a_divide_error(config, load_
         assert (thread_run.error.type, thread_run.error.interrupt_num) == ("unhandled_interrupt", 0)
 
 
+def test_fault_in_a_system_thread_reports_the_invalid_read(config, load_test_bin):
+    """A system thread has no TEB, so it has no chain of exception registrations."""
+    with Speakeasy(config=config) as se:
+        se.load_module(data=load_test_bin("wdm_test_x86.sys.xz"))
+        code = se.mem_alloc(0x1000)
+        routine, handle = code + 0x400, code + 0x800
+        se.mem_write(routine, b"\xa1\x08\x00\x00\x00\xc2\x04\x00")  # mov eax, [8]; ret 4
+        create = guest_call(4, get_api(se, "ntoskrnl", "PsCreateSystemThread"), handle, 0, 0, 0, 0, routine, 0)
+        se.mem_write(code, create + RETURN_42)
+
+        se.call(code)
+
+        thread_run = se.get_report().runs[-1]
+        assert thread_run.error is not None
+        assert (thread_run.error.type, thread_run.error.address) == ("invalid_read", 8)
+
+
 def test_unhandled_int3_at_the_start_of_a_region(config):
     """Nothing is mapped before the region, so the emulator cannot read two bytes before pc."""
     config["exceptions"]["dispatch"] = False
