@@ -2887,10 +2887,16 @@ class WindowsEmulator(BinaryEmulator):
             return False
 
     def _hook_invalid_instruction(self, emu):
+        pc = self.get_pc()
+        code_bytes = self.mem_read(pc, 1)
+        if code_bytes == b"\xcd" and not self.is_kernel_mode:
+            # Unicorn reports `int 6` as an invalid instruction, because both have the vector 6.
+            exception = cpu_exceptions.general_protection(pc)
+            self.raise_cpu_exception(exception, ErrorType.UNHANDLED_INTERRUPT, interrupt_num=6)
+            return False
         if not self.config.exceptions.dispatch:
             return False
-        pc = self.get_pc()
-        exception = cpu_exceptions.from_invalid_instruction(pc, self.mem_read(pc, 1))
+        exception = cpu_exceptions.from_invalid_instruction(pc, code_bytes)
         self.raise_cpu_exception(exception, self._get_invalid_instruction_error(pc))
         return False
 

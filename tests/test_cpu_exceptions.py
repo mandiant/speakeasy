@@ -37,6 +37,7 @@ CASES = {
     "int 4": (b"\xcd\x04", STATUS_INTEGER_OVERFLOW, 2, 0),
     "int 0x80": (b"\xcd\x80", STATUS_ACCESS_VIOLATION, 0, 2),
     "int 1": (b"\xcd\x01", STATUS_ACCESS_VIOLATION, 0, 2),
+    "int 6": (b"\xcd\x06", STATUS_ACCESS_VIOLATION, 0, 2),
     "icebp": (b"\xf1", STATUS_SINGLE_STEP, 1, 0),
     "ud2": (b"\x0f\x0b", STATUS_ILLEGAL_INSTRUCTION, 0, 2),
     "hlt": (b"\xf4", STATUS_PRIVILEGED_INSTRUCTION, 0, 1),
