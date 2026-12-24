@@ -2546,10 +2546,13 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             DWORD dwMilliseconds,
             BOOL bAlertable
         );
+
+        The sleep always ends at the timeout, because an APC runs as a thread of its own.
         """
         dwMilliseconds, bAlertable = argv
         if dwMilliseconds != 0xFFFFFFFF:
             self.advance_clock(dwMilliseconds)
+        return 0
 
     @apihook("GlobalAlloc", argc=2)
     def GlobalAlloc(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
