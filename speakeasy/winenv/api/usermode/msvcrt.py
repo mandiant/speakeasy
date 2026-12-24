@@ -1,5 +1,6 @@
 # Copyright (C) 2020 FireEye, Inc. All Rights Reserved.
 
+import ctypes as ct
 import io
 import math
 import ntpath
@@ -328,8 +329,8 @@ C_LOCALE_CTYPE = [get_c_locale_ctype(c) for c in range(256)]
 
 
 def get_rounded(x: float, func) -> float:
-    """Round with math.floor or math.ceil; infinities and NaN round to themselves."""
-    return float(func(x)) if math.isfinite(x) else x
+    """Round with math.floor or math.ceil. Infinities and NaN round to themselves, and a zero has the sign of ``x``."""
+    return math.copysign(func(x), x) if math.isfinite(x) else x
 
 
 def get_scanf_set(spec: bytes) -> tuple[set[int], bool]:
@@ -364,7 +365,7 @@ def scan_c_format(text: bytes, fmt: bytes, ptr_size: int) -> tuple[list[bytes], 
             continue
         m = SCANF_SPEC.match(fmt, i) if fmt[i : i + 1] == b"%" else None
         if m is None or m.group(4) == b"%":
-            literal = fmt[i + 1] if m else fmt[i]
+            literal = ord("%") if m else fmt[i]
             if m:
                 pos = len(text) - len(text[pos:].lstrip(SCANF_SPACE))
             if pos >= len(text):
@@ -505,12 +506,13 @@ def render_finddata(name: str, is_dir: bool, time64: bool) -> bytes:
 
 
 STRFTIME_C_LOCALE = {"c": "%m/%d/%y %H:%M:%S", "x": "%m/%d/%y", "X": "%H:%M:%S", "z": "+0000", "Z": "UTC"}
+STRFTIME_C_LOCALE_LONG = {"c": "%A, %B %d, %Y %H:%M:%S", "x": "%A, %B %d, %Y"}
 
 
 def render_strftime(fmt: str, t: datetime) -> str:
     """
     Format a time as strftime does in the C locale, with the emulated time zone (UTC).
-    The # flag removes leading zeros.
+    The # flag removes leading zeros and spaces, and gives the long form of %c and %x.
     """
     out = []
     i = 0
@@ -527,13 +529,15 @@ def render_strftime(fmt: str, t: datetime) -> str:
         i += 3 if strip else 2
         if spec == "%":
             text = "%"
+        elif strip and spec in STRFTIME_C_LOCALE_LONG:
+            text = t.strftime(STRFTIME_C_LOCALE_LONG[spec])
         elif spec in STRFTIME_C_LOCALE:
             text = t.strftime(STRFTIME_C_LOCALE[spec])
-        elif spec in "aAbBdHIjmMpSUwWyY":
+        elif spec in "aAbBCdDeFgGhHIjmMnprRStTuUVwWyY":
             text = t.strftime("%" + spec)
         else:
             text = ""
-        out.append(text.lstrip("0") or "0" if strip and text.isdigit() else text)
+        out.append(text.lstrip(" 0") or "0" if strip and text.strip().isdigit() else text)
     return "".join(out)
 
 
@@ -1372,10 +1376,10 @@ class Msvcrt(api.ApiHandler):
         (x,) = argv
 
         y = self.hex_to_double(x)
-        z = math.sin(y)
-        z = self.double_to_hex(z)
-
-        return z
+        if math.isinf(y):
+            self.set_errno(EDOM)
+            return self.double_to_hex(math.nan)
+        return self.double_to_hex(math.sin(y))
 
     @apihook("abs", argc=1, conv=e_arch.CALL_CONV_CDECL)
     def abs(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -1385,8 +1389,7 @@ class Msvcrt(api.ApiHandler):
         );
         """
         (n,) = argv
-        y = abs(n)
-        return y
+        return abs(ct.c_int32(n).value)
 
     @apihook("strstr", argc=2, conv=e_arch.CALL_CONV_CDECL)
     def strstr(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -1480,21 +1483,13 @@ class Msvcrt(api.ApiHandler):
         """
         str, strSearch = argv
 
-        if str:
-            _hay = self.read_mem_string(str, 2)
-            ctx.args[0].display = _hay
-
-        if strSearch:
-            _needle = self.read_mem_string(strSearch, 2)
-            ctx.args[1].display = _needle
+        _hay = self.read_wide_string(str)
+        _needle = self.read_wide_string(strSearch)
+        ctx.args[0].display = _hay
+        ctx.args[1].display = _needle
 
         ret = _hay.find(_needle)
-        if ret != -1:
-            ret = str + ret * 2
-        else:
-            ret = 0
-
-        return ret
+        return str + ret * 2 if ret != -1 else 0
 
     @apihook("strncat_s", argc=4, conv=e_arch.CALL_CONV_CDECL)
     def strncat_s(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):

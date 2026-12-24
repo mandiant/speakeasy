@@ -52,6 +52,8 @@ GUEST_CALLBACK_RETURN_ADDR = EMU_RETURN_ADDR + 8
 START_TICK_COUNT = 24 * 60 * 60 * 1000
 
 FILETIME_EPOCH = datetime.datetime(1601, 1, 1, tzinfo=datetime.timezone.utc)
+# The dates of the Gregorian calendar repeat after 400 years, which are 146097 days.
+FILETIME_400_YEARS = 146097 * 24 * 60 * 60 * 10_000_000
 FILETIME_UNIX_EPOCH = 116444736000000000
 
 
@@ -109,6 +111,17 @@ def get_filetime(when: datetime.datetime) -> int:
 def get_datetime_from_filetime(filetime: int) -> datetime.datetime:
     """Return a FILETIME value as a time in UTC."""
     return FILETIME_EPOCH + datetime.timedelta(microseconds=filetime // 10)
+
+
+def get_year_and_datetime(filetime: int) -> tuple[int, datetime.datetime]:
+    """
+    Return the year of a FILETIME value, and a UTC time that has all its other fields.
+
+    A FILETIME can hold years after 9999, and datetime cannot, so the year of the time can differ.
+    """
+    cycles, rest = divmod(filetime, FILETIME_400_YEARS)
+    when = get_datetime_from_filetime(rest)
+    return when.year + 400 * cycles, when
 
 
 # An MSVC-decorated non-static member function: after the qualified name, an

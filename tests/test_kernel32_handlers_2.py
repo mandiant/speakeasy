@@ -206,6 +206,14 @@ def test_get_time_format_counts_characters(emu: Speakeasy, name: str, width: int
     assert emu.mem_read(buf, 10 * width) == "17:04:05\x00".encode(enc) + b"\xcc" * width
 
 
+def test_get_date_format_keeps_quoted_text_and_percent_signs(emu: Speakeasy) -> None:
+    date = system_time(emu, datetime.datetime(2024, 3, 9))
+    fmt = alloc(emu, b"dddd, d 'd''M' MMMM yy, 100%d\x00")
+    buf = alloc(emu, b"\x00" * 64)
+    call(emu, "kernel32", "GetDateFormatA", [0x400, 0, date, fmt, buf, 64])
+    assert emu.read_mem_string(buf, 1) == "Saturday, 9 d'M March 24, 100%9"
+
+
 def test_get_date_and_time_format_use_the_emulated_clock_for_null_time(emu: Speakeasy) -> None:
     buf = alloc(emu, b"\x00" * 64)
     assert call(emu, "kernel32", "GetDateFormatA", [0x400, 0, 0, 0, buf, 64])[0] == 11

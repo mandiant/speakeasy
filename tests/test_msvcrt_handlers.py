@@ -848,6 +848,7 @@ def i32(v: int) -> bytes:
         (b"1.5 2.25", b"%f %lf", [struct.pack("<f", 1.5), struct.pack("<d", 2.25)], 2),
         (b"key=val", b"%*[^=]=%n%s", [i32(4), b"val\x00"], 1),
         (b"50%", b"%d%%", [i32(50)], 1),
+        (b"%7", b"%5%%d", [i32(7)], 1),
         (b"abc", b"%d", [], 0),
         (b"7 abc", b"%d %d", [i32(7)], 1),
         (b"", b"%d", [], -1),
@@ -1561,6 +1562,7 @@ def test_rename_moves_a_file(dll_emu: Speakeasy) -> None:
         (b"%a %A %b %B %j %w %y %p %I %%", b"Sun Sunday Dec December 363 0 19 AM 08 %"),
         (b"%c|%x|%X", b"12/29/19 08:04:05|12/29/19|08:04:05"),
         (b"%#d/%#m", b"29/12"),
+        (b"%F %T|%e|%#x", b"2019-12-29 08:04:05|29|Sunday, December 29, 2019"),
     ],
 )
 def test_strftime_formats_a_struct_tm_in_the_c_locale(dll_emu: Speakeasy, fmt: bytes, text: bytes) -> None:

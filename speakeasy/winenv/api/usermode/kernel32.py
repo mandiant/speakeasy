@@ -4,9 +4,11 @@ import ctypes as ct
 import datetime
 import ntpath
 import os
+import re
 import string
 import struct
 import zlib
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 import speakeasy.windows.common as winemu
@@ -26,6 +28,7 @@ from speakeasy.winenv import codepage
 from speakeasy.winenv.defs.enums import (
     COMPUTER_NAME_FORMAT,
     CREATE_TOOLHELP_SNAPSHOT_FLAGS,
+    ENUM_DATE_FORMATS_FLAGS,
     FILE_ACCESS_FLAGS,
     FILE_CREATION_DISPOSITION,
     GET_FILEEX_INFO_LEVELS,
@@ -33,6 +36,7 @@ from speakeasy.winenv.defs.enums import (
     PAGE_PROTECTION_FLAGS,
     PROCESS_CREATION_FLAGS,
     THREAD_CREATION_FLAGS,
+    TIME_FORMAT_FLAGS,
 )
 from speakeasy.winenv.defs.lookup import decode, decode_flags
 from speakeasy.winenv.defs.nt import ddk
@@ -176,6 +180,57 @@ def get_raw_smbios_data() -> bytes:
     return struct.pack("<BBBBI", 0, 3, 3, 0, len(tables)) + tables
 
 
+# Text in quotes, in which two quotes are one quote, or a run of one letter.
+TIME_FORMAT_PART = re.compile(r"'((?:''|[^'])*)'?|([A-Za-z])\2*")
+
+
+def render_time_format(fmt: str, render_picture: Callable[[str, int], str | None]) -> str:
+    """
+    Replace the pictures of a GetDateFormat or GetTimeFormat format, and remove the quotes around text.
+
+    ``render_picture`` gets the letter of a picture and the number of letters. It returns None if they are text.
+    """
+
+    def render_part(match: re.Match[str]) -> str:
+        quoted, letter = match.groups()
+        if quoted is not None:
+            return quoted.replace("''", "'")
+        text = render_picture(letter, len(match[0]))
+        return match[0] if text is None else text
+
+    return TIME_FORMAT_PART.sub(render_part, fmt)
+
+
+def render_date_picture(date: datetime.date, letter: str, count: int) -> str | None:
+    """
+    Render a day, month or year picture of a GetDateFormat format in en-US.
+
+    Return None for another letter, which includes the era picture (g).
+    """
+    match letter:
+        case "d" if count > 2:
+            return date.strftime("%a" if count == 3 else "%A")
+        case "M" if count > 2:
+            return date.strftime("%b" if count == 3 else "%B")
+        case "y" if count > 2:
+            return str(date.year)
+        case "d" | "M" | "y":
+            number = {"d": date.day, "M": date.month, "y": date.year % 100}[letter]
+            return f"{number:0{count}}"
+    return None
+
+
+def render_time_picture(time: datetime.time, letter: str, count: int) -> str | None:
+    """Render a picture of a GetTimeFormat format in en-US. Return None if the letter is not a picture."""
+    match letter:
+        case "t":
+            return ("AM" if time.hour < 12 else "PM")[:count]
+        case "h" | "H" | "m" | "s":
+            number = {"h": time.hour % 12 or 12, "H": time.hour, "m": time.minute, "s": time.second}[letter]
+            return f"{number:0{min(count, 2)}}"
+    return None
+
+
 def is_same_res_identifier(a: int | str, b: int | str) -> bool:
     """Compare two resource types or names as Windows does: integer IDs by value, strings without case."""
     return a == b if isinstance(a, int) else isinstance(b, str) and a.upper() == b.upper()
@@ -263,8 +318,7 @@ class Kernel32(ExceptionApis, api.ApiHandler):
 
     def get_system_time_struct(self, quad):
         st = self.k32types.SYSTEMTIME(self.emu.get_ptr_size())
-        dt = winemu.get_datetime_from_filetime(quad)
-        st.wYear = dt.year
+        st.wYear, dt = winemu.get_year_and_datetime(quad)
         st.wMonth = dt.month
         st.wDayOfWeek = dt.isoweekday() % 7
         st.wDay = dt.day
@@ -1726,7 +1780,7 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             i += 1
             if esc in "123456789" and not ignore:
                 number = int(esc)
-                if text[i : i + 1].isdigit():
+                if text[i : i + 1] in tuple("0123456789"):
                     number = number * 10 + int(text[i])
                     i += 1
                 spec = "s"
@@ -1904,13 +1958,12 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         ft = self.mem_cast(ft, lpFileTime)
 
         quad = (ft.dwHighDateTime << 32) | ft.dwLowDateTime
-        try:
-            st = self.get_system_time_struct(quad)
-        except OverflowError:
-            st = None
+        if quad >> 63:
+            emu.set_last_error(windefs.ERROR_INVALID_PARAMETER)
+            return False
 
-        if st is not None and lpSystemTime:
-            self.mem_write(lpSystemTime, st.get_bytes())
+        if lpSystemTime:
+            self.mem_write(lpSystemTime, self.get_system_time_struct(quad).get_bytes())
 
         return True
 
@@ -5935,24 +5988,8 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         );
         """
         lpFileTime1, lpFileTime2 = argv
-        rv = 0
-
-        ft = self.k32types.FILETIME(emu.get_ptr_size())
-
-        ft1 = self.mem_cast(ft, lpFileTime1)
-        ft2 = self.mem_cast(ft, lpFileTime2)
-
-        time1 = (ft1.dwHighDateTime << 32) | ft1.dwLowDateTime
-        time2 = (ft2.dwHighDateTime << 32) | ft2.dwLowDateTime
-
-        if time1 == time2:
-            rv = 0
-        elif time1 < time2:
-            rv = -1
-        else:
-            rv = 1
-
-        return rv
+        time1, time2 = (int.from_bytes(self.mem_read(ptr, 8), "little") for ptr in (lpFileTime1, lpFileTime2))
+        return (time1 > time2) - (time1 < time2)
 
     @apihook("FindResource", argc=3)
     def FindResource(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -7394,6 +7431,8 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             LPTSTR lpDateStr,
             int cchDate
         );
+
+        Each locale has the formats of en-US.
         """
         Locale, dwFlags, lpDate, lpFormat, lpDateStr, cchDate = argv
 
@@ -7405,16 +7444,10 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             date_format = self.read_mem_string(lpFormat, cw)
             if date_format:
                 ctx.args["lpFormat"].display = date_format
+        elif dwFlags & ENUM_DATE_FORMATS_FLAGS.DATE_LONGDATE:
+            date_format = "dddd, MMMM d, yyyy"
         else:
-            # Using this as default; TODO: use proper string based on locale
-            date_format = "MM/dd/yyyy"
-
-        # Working from example "ddd, dd MMM yyyy "; TODO: expand this
-        date_format = date_format.replace("ddd", "%a")
-        date_format = date_format.replace("dd", "%d")
-        date_format = date_format.replace("MMM", "%b")
-        date_format = date_format.replace("MM", "%m")
-        date_format = date_format.replace("yyyy", "%Y")
+            date_format = "M/d/yyyy"
 
         try:
             if lpDate:
@@ -7423,10 +7456,10 @@ class Kernel32(ExceptionApis, api.ApiHandler):
                 date = datetime.date(sys_time.wYear, sys_time.wMonth, sys_time.wDay)
             else:
                 date = self.get_local_time().date()
-            date_str = date.strftime(date_format)
         except Exception:
             emu.set_last_error(windefs.ERROR_INVALID_PARAMETER)
             return 0
+        date_str = render_time_format(date_format, lambda letter, count: render_date_picture(date, letter, count))
 
         if cchDate == 0:
             return len(date_str) + 1
@@ -7513,6 +7546,8 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             LPTSTR lpTimeStr,
             int cchTime
         );
+
+        Each locale has the formats of en-US. The flags have no effect on lpFormat.
         """
         Locale, dwFlags, lpTime, lpFormat, lpTimeStr, cchTime = argv
 
@@ -7525,14 +7560,11 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             if time_format:
                 ctx.args["lpFormat"].display = time_format
         else:
-            # Using this as default; TODO: use proper string based on locale
-            time_format = "hh:mm:ss"
-
-        # Working from "hh:mm:ss"; TODO: expand this
-        time_format = time_format.replace("hh", "%I")
-        time_format = time_format.replace("HH", "%H")
-        time_format = time_format.replace("mm", "%M")
-        time_format = time_format.replace("ss", "%S")
+            time_format = "H" if dwFlags & TIME_FORMAT_FLAGS.TIME_FORCE24HOURFORMAT else "h"
+            if not dwFlags & TIME_FORMAT_FLAGS.TIME_NOMINUTESORSECONDS:
+                time_format += ":mm" if dwFlags & TIME_FORMAT_FLAGS.TIME_NOSECONDS else ":mm:ss"
+            if not dwFlags & TIME_FORMAT_FLAGS.TIME_NOTIMEMARKER:
+                time_format += " tt"
 
         try:
             if lpTime:
@@ -7541,10 +7573,10 @@ class Kernel32(ExceptionApis, api.ApiHandler):
                 t = datetime.time(hour=sys_time.wHour, minute=sys_time.wMinute, second=sys_time.wSecond)
             else:
                 t = self.get_local_time().time()
-            time_str = t.strftime(time_format)
         except Exception:
             emu.set_last_error(windefs.ERROR_INVALID_PARAMETER)
             return 0
+        time_str = render_time_format(time_format, lambda letter, count: render_time_picture(t, letter, count))
 
         if cchTime == 0:
             return len(time_str) + 1
@@ -8363,13 +8395,15 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             int nDenominator
         );
         """
-        nNumber, nNumerator, nDenominator = argv
-        try:
-            if nDenominator == 0:
-                return 0
-            return int((nNumber * nNumerator) / nDenominator)
-        except Exception:
-            return 0
+        nNumber, nNumerator, nDenominator = (ct.c_int32(arg).value for arg in argv)
+        if nDenominator == 0:
+            return -1
+        product = nNumber * nNumerator
+        # The result rounds to the nearest integer, and a half rounds away from zero.
+        result = (abs(product) + abs(nDenominator) // 2) // abs(nDenominator)
+        if (product < 0) != (nDenominator < 0):
+            result = -result
+        return result if -0x80000000 <= result <= 0x7FFFFFFF else -1
 
     @apihook("GlobalAddAtomA", argc=1)
     def GlobalAddAtomA(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
