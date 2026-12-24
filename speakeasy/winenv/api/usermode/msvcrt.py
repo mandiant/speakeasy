@@ -329,8 +329,8 @@ C_LOCALE_CTYPE = [get_c_locale_ctype(c) for c in range(256)]
 
 
 def get_rounded(x: float, func) -> float:
-    """Round with math.floor or math.ceil; infinities and NaN round to themselves."""
-    return float(func(x)) if math.isfinite(x) else x
+    """Round with math.floor or math.ceil. Infinities and NaN round to themselves, and a zero has the sign of ``x``."""
+    return math.copysign(func(x), x) if math.isfinite(x) else x
 
 
 def get_scanf_set(spec: bytes) -> tuple[set[int], bool]:
