@@ -14,7 +14,7 @@ from speakeasy.windows.handles import HandleTable
 from speakeasy.winenv.defs.enums import INTERNET_FLAGS, SOCKET_TYPE
 
 if TYPE_CHECKING:
-    from speakeasy.config import DnsConfig, NetworkConfig
+    from speakeasy.config import DnsConfig, FileEntry, NetworkConfig
     from speakeasy.windows.winemu import WindowsEmulator
 
 SOCKET_PROTOCOLS: dict[int, NetTrafficProtocol] = {
@@ -47,6 +47,16 @@ def normalize_response_path(path):
     return path
 
 
+def read_entry_data(entry: FileEntry) -> bytes:
+    """Get the data of a response entry: the contents of its host file, or its byte fill."""
+    if entry.byte_fill:
+        return bytes([int(entry.byte_fill.byte, 16)]) * entry.byte_fill.size
+    if not entry.path:
+        return b""
+    with open(normalize_response_path(entry.path), "rb") as f:
+        return f.read()
+
+
 class Socket:
     """Represents a Windows network socket."""
 
@@ -74,13 +84,8 @@ class Socket:
 
     def fill_recv_queue(self, responses):
         for resp in responses:
-            mode = getattr(resp, "mode", "") or ""
-            if mode.lower() == "default":
-                default_resp_path = getattr(resp, "path", None)
-                if default_resp_path:
-                    default_resp_path = normalize_response_path(default_resp_path)
-                    with open(default_resp_path, "rb") as f:
-                        self.curr_packet = BytesIO(f.read())
+            if resp.mode == "default":
+                self.curr_packet = BytesIO(read_entry_data(resp))
 
     def get_recv_data(self, size, peek=False):
         data = self.curr_packet.read(size)
@@ -205,37 +210,12 @@ class WininetRequest(WininetComponent):
         if not resps:
             raise NetworkEmuError("No HTTP responses supplied")
 
-        self.response = None
-        default_resp_path = None
-        for res in resps:
-            verb = res.verb or ""
-            if verb.lower() == self.verb:
-                resp_files = res.files
-                if resp_files:
-                    for file in resp_files:
-                        mode = file.mode
-                        if mode == "by_ext":
-                            ext = getattr(file, "ext", "") or ""
-                            fn, obj_ext = os.path.splitext(self.path)
-
-                            if ext.lower().strip(".") == obj_ext.lower().strip("."):
-                                path = getattr(file, "path", None)
-                                if path:
-                                    path = normalize_response_path(path)
-                                    with open(path, "rb") as f:
-                                        self.response = BytesIO(f.read())
-                        elif mode == "default":
-                            default_resp_path = getattr(file, "path", None)
-                            if default_resp_path:
-                                default_resp_path = normalize_response_path(default_resp_path)
-
-                    if not self.response and default_resp_path:
-                        with open(default_resp_path, "rb") as f:
-                            self.response = BytesIO(f.read())
-
-        if self.response is None:
-            self.response = BytesIO(b"")
-
+        files = [file for res in resps if (res.verb or "").lower() == self.verb for file in res.files]
+        ext = os.path.splitext(self.path.partition(";")[0])[1].removeprefix(".").lower()
+        entry = next((file for file in files if file.mode == "by_ext" and file.ext == ext), None)
+        if entry is None:
+            entry = next((file for file in files if file.mode == "default"), None)
+        self.response = BytesIO(read_entry_data(entry) if entry else b"")
         return self.response
 
 
