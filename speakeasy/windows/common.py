@@ -271,7 +271,9 @@ class _PeParser(pefile.PE):
             if system_DLLs.intersection([imp.dll.lower() for imp in self.DIRECTORY_ENTRY_IMPORT]):
                 return True
 
-        if self.OPTIONAL_HEADER.Subsystem == pefile.SUBSYSTEM_TYPE["IMAGE_SUBSYSTEM_NATIVE"] and self.ep == 0:
+        # pefile calls this method while it parses the sections, before __init__ sets ep.
+        is_native = self.OPTIONAL_HEADER.Subsystem == pefile.SUBSYSTEM_TYPE["IMAGE_SUBSYSTEM_NATIVE"]
+        if is_native and self.OPTIONAL_HEADER.AddressOfEntryPoint == 0:
             return True
 
     def is_dotnet(self):
