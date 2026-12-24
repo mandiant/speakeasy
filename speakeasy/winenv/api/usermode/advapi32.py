@@ -1866,9 +1866,11 @@ class AdvApi32(api.ApiHandler):
         BOOL CryptDestroyHash(
             HCRYPTHASH hHash
         );
-
-        Speakeasy does not model the lifetime of hash objects, so the handle stays valid.
         """
+        (hHash,) = argv
+        if not emu.get_crypt_manager().destroy_hash(hHash):
+            emu.set_last_error(windefs.ERROR_INVALID_HANDLE)
+            return 0
         return 1
 
     @apihook("CryptDeriveKey", argc=5)
