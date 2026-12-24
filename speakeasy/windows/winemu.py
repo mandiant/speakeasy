@@ -583,6 +583,7 @@ class WindowsEmulator(BinaryEmulator):
         )
         if self.emu_eng and not self.emu_eng.emu:
             self.emu_eng.init_engine(_arch.ARCH_X86, arch)
+            self.reset_cpu_context()
         self.disasm_eng = cs.Cs(cs.CS_ARCH_X86, cs.CS_MODE_64 if arch == _arch.ARCH_AMD64 else cs.CS_MODE_32)
         self.call_site_decoder = call_site.CallSiteDecoder(self.disasm_eng.mode)
         self.api = WindowsApi(self)
