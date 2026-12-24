@@ -3169,8 +3169,11 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         cw = self.get_char_width(ctx)
         rv = 0
 
-        if lpFileName:
-            fn = self.read_mem_string(lpFileName, cw)
+        name = self.read_mem_string(lpFileName, cw) if lpFileName else ""
+        if name:
+            fn = ntpath.normpath(ntpath.join(emu.get_cd(), name))
+            if name.endswith(("\\", "/")) and not fn.endswith("\\"):
+                fn += "\\"
             bn = ntpath.basename(fn)
 
             offset = len(fn) - len(bn)
