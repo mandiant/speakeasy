@@ -1860,6 +1860,22 @@ class WindowsEmulator(BinaryEmulator):
         if thread is self.get_current_thread():
             self.hardware_breakpoints.update()
 
+    def set_thread_context(self, thread: objman.Thread, address: int) -> None:
+        """
+        Change the context of thread to the CONTEXT at address, only in the sections that its ContextFlags select.
+
+        A suspended thread that has not run starts with the new context when it resumes. The registers of a thread that
+        runs do not change.
+        """
+        context = seh.read_context(self, address)
+        stored = thread.get_context()
+        thread_context.copy_sections(context, stored, context.ContextFlags)
+        thread.set_context(stored)
+        if thread_context.has(context.ContextFlags, thread_context.CONTEXT_DEBUG_REGISTERS):
+            self.set_debug_registers(thread, context)
+        if thread.process:
+            thread.process.is_modified = True
+
     def _setup_gdt(self, arch):
         """
         Map the GDT and the TEB segment, and load the segment registers.
@@ -2442,14 +2458,7 @@ class WindowsEmulator(BinaryEmulator):
         if p.pe:
             ep_addr = (getattr(p.pe, "base", 0) or 0) + (getattr(p.pe, "ep", 0) or 0)
 
-        if t.ctx and self.get_arch() == _arch.ARCH_AMD64:
-            t.ctx.Rip = 0
-            t.ctx.Rcx = ep_addr
-            t.ctx.Rdx = peb_addr
-        elif t.ctx and self.get_arch() == _arch.ARCH_X86:
-            t.ctx.Eip = 0
-            t.ctx.Eax = ep_addr
-            t.ctx.Ebx = peb_addr
+        thread_context.set_thread_start(t.ctx, ep_addr, peb_addr)
 
         p.threads.append(t)
 
@@ -2474,6 +2483,7 @@ class WindowsEmulator(BinaryEmulator):
 
         thread = om.new_object(objman.Thread)
         thread.process = proc_obj
+        thread_context.set_thread_start(thread.ctx, addr, ctx)
         hnd = om.new_handle(thread)
 
         run = Run()
@@ -2494,12 +2504,17 @@ class WindowsEmulator(BinaryEmulator):
         return hnd, thread
 
     def get_process_threads(self, proc: objman.Process) -> list[objman.Thread]:
-        """Get the main thread of proc and the threads of its queued and suspended runs."""
+        """
+        Get the main thread of proc and the threads of its queued and suspended runs.
+
+        The result does not have the threads of pending APCs, which wait for the resume of another thread.
+        """
         threads = list(proc.threads)
         for run in [*self.run_queue, *self.suspended_runs]:
             if run.thread and run.process_context is proc and run.thread not in threads:
                 threads.append(run.thread)
-        return threads
+        pending = [apc for thread in threads for apc in thread.pending_apcs]
+        return [thread for thread in threads if thread not in pending]
 
     def suspend_thread(self, thread: objman.Thread) -> int:
         """
@@ -2529,31 +2544,70 @@ class WindowsEmulator(BinaryEmulator):
             self._start_resumed_thread(thread)
         return count
 
+    def queue_apc(self, thread: objman.Thread, address: int, *parameters: int) -> bool:
+        """
+        Add a run for an APC of thread. Return False if the queue has max_runs runs.
+
+        The APC runs as a new thread in the process of thread, and not when thread waits. The APC of a suspended
+        thread runs after the resume of the thread, before the thread.
+        """
+        is_suspended = thread is not self.get_current_thread() and thread.suspend_count > 0
+        _, apc = self.create_thread(address, parameters[0], thread.process, name="apc", is_suspended=is_suspended)
+        if apc is None:
+            return False
+        runs = self.suspended_runs if is_suspended else self.run_queue
+        runs[-1].args = parameters
+        if is_suspended:
+            # The run waits for the resume of thread and not for a resume of its own thread.
+            apc.suspend_count = 0
+            thread.pending_apcs.append(apc)
+        return True
+
+    def terminate_thread(self, thread: objman.Thread, exit_code: int) -> None:
+        """
+        Set the exit code of thread, and remove its suspended run and pending APCs.
+
+        A thread that ended keeps its exit code. If thread is the current thread, its run ends. The queued run of
+        another thread stays, because on Windows such a thread runs from its creation and not only after the current
+        run.
+        """
+        if thread.exit_code is None:
+            thread.exit_code = exit_code
+        if thread is self.get_current_thread():
+            self.end_run()
+        ended = [thread, *thread.pending_apcs]
+        thread.pending_apcs = []
+        self.suspended_runs = [run for run in self.suspended_runs if run.thread not in ended]
+
     def _start_resumed_thread(self, thread):
         """
-        Move the suspended run of thread to the queue.
+        Move the runs of the pending APCs of thread and the suspended run of thread to the queue.
 
-        If thread has no suspended run and belongs to a child process that the guest changed, add a run at the start
-        address of the thread context. Leave an unchanged child for child emulation.
+        The run of thread starts with the thread context. If thread has no suspended run and belongs to a child
+        process that the guest changed, add a run at the start address of the thread context. Leave an unchanged child
+        for child emulation.
         """
+        self.run_queue.extend(run for run in self.suspended_runs if run.thread in thread.pending_apcs)
+        self.suspended_runs = [run for run in self.suspended_runs if run.thread not in thread.pending_apcs]
+        thread.pending_apcs = []
+
+        context = thread.get_context()
         for r in self.suspended_runs:
             if r.thread == thread:
                 _run = self.suspended_runs.pop(self.suspended_runs.index(r))
+                if _run.type == RunType.THREAD:
+                    _run.start_addr = thread_context.get_start_address(context)
+                    _run.args = (thread_context.get_start_parameter(context), *(_run.args or ())[1:])
+                    _run.registers = thread_context.get_start_registers(context)
                 self.run_queue.append(_run)
                 return
 
         proc = thread.process
         if proc is None or proc not in self.child_processes or not proc.is_modified:
             return
-        context = thread.get_context()
-        if self.get_arch() == _arch.ARCH_AMD64:
-            start_addr = context.Rip
-            if not start_addr and context.Rcx:
-                start_addr = context.Rcx
-        else:
-            start_addr = context.Eip
-            if not start_addr and context.Eax:
-                start_addr = context.Eax
+        if thread.exit_code is not None:
+            return
+        start_addr = thread_context.get_start_address(context)
 
         # The context of a child that has an image in the emulated file system gets its entry point only when child
         # emulation loads the image, so the child stays for child emulation unless the parent set a start address.
@@ -2568,7 +2622,10 @@ class WindowsEmulator(BinaryEmulator):
         if mm:
             self.ensure_pe_import_hooks(mm.base)
 
-        self.create_thread(start_addr, 0, proc, name=ntpath.basename(proc.path))
+        parameter = thread_context.get_start_parameter(context)
+        _, new_thread = self.create_thread(start_addr, parameter, proc, name=ntpath.basename(proc.path))
+        if new_thread:
+            self.run_queue[-1].registers = thread_context.get_start_registers(context)
         self.child_processes.remove(proc)
 
     def get_process_peb(self, process):

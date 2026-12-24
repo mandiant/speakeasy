@@ -355,6 +355,8 @@ class Thread(KernelObject):
         self.ctx: Any = self.emu.get_thread_context()
         self.fls: list[int] = []
         self.suspend_count: int = 0
+        # The threads of the APCs that wait for the resume of this thread
+        self.pending_apcs: list[Thread] = []
         self.token: Token = Token(self.emu)
         self.stack_base: int = stack_base
         self.stack_commit: int = stack_commit

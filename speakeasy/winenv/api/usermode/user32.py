@@ -957,10 +957,10 @@ class User32(api.ApiHandler):
         if window and isinstance(window.class_name, str) and window.class_name.lower() == "syslistview32":
             if Msg in LIST_VIEW_COLUMN_MESSAGES:
                 return self.send_list_view_column_message(emu, window, Msg, wParam, lParam)
-        if hWnd in self.wndprocs:
-            emu.set_pc(self.wndprocs[hWnd])
-
-        return False
+        wndproc = self.get_window_procedure(hWnd)
+        if not wndproc:
+            return 0
+        return (yield GuestCall(wndproc, (hWnd, Msg, wParam, lParam)))
 
     def send_list_view_column_message(self, emu, window, msg, wparam, lparam):
         """Keep the columns of a list-view control as comctl32 does for the LVM_*COLUMN* messages."""
@@ -1345,7 +1345,7 @@ class User32(api.ApiHandler):
             if not parent:
                 emu.set_last_error(windefs.ERROR_INVALID_WINDOW_HANDLE)
                 return 0
-            windows = self._get_descendant_windows(parent)
+            windows = self._get_child_windows(parent)
         else:
             windows = self._get_top_level_windows(emu)
         if not windows:
@@ -1383,14 +1383,6 @@ class User32(api.ApiHandler):
             for hnd, w in self.sessman.windows.items()
             if isinstance(hnd, int) and self._get_parent_window(w) is parent
         ]
-
-    def _get_descendant_windows(self, parent: sessman.Window) -> list[sessman.Window]:
-        """Get the descendants of a window, with each window before its children."""
-        windows = []
-        for child in self._get_child_windows(parent):
-            windows.append(child)
-            windows.extend(self._get_descendant_windows(child))
-        return windows
 
     def _get_related_window(self, emu: "Win32Emulator", hWnd: int, uCmd: int) -> int:
         window = self.sessman.get_window(hWnd)

@@ -8,6 +8,7 @@ from tests.guest_harness import Deref, get_api, guest_call
 CONTEXT_SIZE = 0x4D0
 CONTEXT_DEBUG_REGISTERS = 0x100010
 CURRENT_THREAD = 0xFFFFFFFFFFFFFFFE
+CREATE_SUSPENDED = 4
 RETURN_42 = b"\xb8\x2a\x00\x00\x00\xc3"
 
 
@@ -125,3 +126,25 @@ def test_set_debug_registers_keeps_the_rest_of_a_suspended_thread(config):
     assert report.error is None
     before, after = data + 0x100, data + 0x600
     assert se.mem_read(before + 0x78, 0x100 - 0x78) == se.mem_read(after + 0x78, 0x100 - 0x78)  # Rax through Rip
+
+
+def test_resumed_thread_starts_with_its_changed_context(config):
+    CONTEXT_CONTROL_AND_INTEGER = 0x100003
+
+    def build(se, data, call):
+        original = se.mem_alloc(0x1000)
+        replacement = se.mem_alloc(0x1000)
+        se.mem_write(original, b"\xc3")
+        se.mem_write(replacement, b"\x48\x89\xd8\xc3")  # mov rax, rbx; ret
+        thread, context = data, data + 0x100
+        se.mem_write(context + 0x30, struct.pack("<I", CONTEXT_CONTROL_AND_INTEGER))
+        code = call("CreateThread", 0, 0, original, 0, CREATE_SUSPENDED, 0, store=thread)
+        code += call("GetThreadContext", Deref(thread), context)
+        for offset, value in ((0x90, 0x1234), (0xF8, replacement)):  # Rbx, Rip
+            code += b"\x48\xc7\x04\x25" + struct.pack("<II", context + offset, value)  # mov qword [...], value
+        code += call("SetThreadContext", Deref(thread), context)
+        return code + call("ResumeThread", Deref(thread))
+
+    se, _, report = run(config, build)
+    assert report.error is None
+    assert se.get_report().runs[1].return_value == 0x1234

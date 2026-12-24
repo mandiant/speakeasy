@@ -1815,8 +1815,9 @@ class Ntoskrnl(api.ApiHandler):
 
         apc = self.win.KAPC(emu.get_ptr_size())
         apc.Type = 0x12
+        apc.Size = apc.sizeof()
         apc.Thread = Thread
-        apc.ApcStateIndex = Environment
+        apc.ApcStateIndex = 0 if Environment == ddk.CURRENT_APC_ENVIRONMENT else Environment
         apc.KernelRoutine = KernelRoutine
         apc.RundownRoutine = RundownRoutine
         apc.NormalRoutine = NormalRoutine
@@ -1824,6 +1825,7 @@ class Ntoskrnl(api.ApiHandler):
         if NormalRoutine:
             apc.ApcMode = ProcessorMode
             apc.NormalContext = NormalContext
+        self.mem_write(Apc, apc.get_bytes())
 
     @apihook("MmMapLockedPagesSpecifyCache", argc=6)
     def MmMapLockedPagesSpecifyCache(
@@ -1938,10 +1940,13 @@ class Ntoskrnl(api.ApiHandler):
             NTSTATUS ExitStatus
         );
         """
-        # ExitStatus = argv[0]
+        (ExitStatus,) = argv
 
-        rv = ddk.STATUS_SUCCESS
-        return rv
+        thread = emu.get_current_thread()
+        if not thread:
+            return ddk.STATUS_INVALID_PARAMETER
+        emu.terminate_thread(thread, ExitStatus)
+        return ddk.STATUS_SUCCESS
 
     @apihook("IoRegisterBootDriverReinitialization", argc=3)
     def IoRegisterBootDriverReinitialization(
@@ -3914,16 +3919,8 @@ class Ntoskrnl(api.ApiHandler):
         if not obj:
             return ddk.STATUS_INVALID_HANDLE
 
-        context: windefs.CONTEXT | windefs.CONTEXT64
-        if emu.get_arch() == _arch.ARCH_AMD64:
-            context = windefs.CONTEXT64(emu.get_ptr_size())
-        else:
-            context = windefs.CONTEXT(emu.get_ptr_size())
         if ThreadContext:
-            _context = self.mem_cast(context, ThreadContext)
-            obj.set_context(_context)
-            if obj.process:
-                obj.process.is_modified = True
+            emu.set_thread_context(obj, ThreadContext)
 
         return ddk.STATUS_SUCCESS
 

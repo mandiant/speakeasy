@@ -1411,18 +1411,16 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             DWORD dwExitCode
         );
 
-        Speakeasy does not model thread termination. The queued run of the thread still runs.
+        A thread in the queue still runs after the current run, so that the report shows its activity.
         """
         hThread, dwExitCode = argv
-        rv = 0
         obj = emu.get_handle_table().get(hThread, objman.Thread)
         if not obj:
             emu.set_last_error(windefs.ERROR_INVALID_HANDLE)
-            return rv
+            return False
 
-        rv = 1
-
-        return rv
+        emu.terminate_thread(obj, dwExitCode)
+        return True
 
     @apihook("GetThreadId", argc=1)
     def GetThreadId(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -2548,10 +2546,13 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             DWORD dwMilliseconds,
             BOOL bAlertable
         );
+
+        The sleep always ends at the timeout, because an APC runs as a thread of its own.
         """
         dwMilliseconds, bAlertable = argv
         if dwMilliseconds != 0xFFFFFFFF:
             self.advance_clock(dwMilliseconds)
+        return 0
 
     @apihook("GlobalAlloc", argc=2)
     def GlobalAlloc(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -5891,15 +5892,7 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             return False
 
         if lpContext:
-            # Change only the sections ContextFlags selects
-            context = seh.read_context(emu, lpContext)
-            stored = obj.get_context()
-            thread_context.copy_sections(context, stored, context.ContextFlags)
-            obj.set_context(stored)
-            if thread_context.has(context.ContextFlags, thread_context.CONTEXT_DEBUG_REGISTERS):
-                emu.set_debug_registers(obj, context)
-            if obj.process:
-                obj.process.is_modified = True
+            emu.set_thread_context(obj, lpContext)
 
         return True
 
@@ -5920,8 +5913,8 @@ class Kernel32(ExceptionApis, api.ApiHandler):
 
         if lpContext:
             if emu.get_arch() == e_arch.ARCH_X86:
-                obj.set_context(self.mem_cast(windefs.CONTEXT(emu.get_ptr_size()), lpContext))
-            if obj.process:
+                emu.set_thread_context(obj, lpContext)
+            elif obj.process:
                 obj.process.is_modified = True
 
         return True
@@ -6750,8 +6743,11 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         );
         """
         pfnAPC, hThread, dwData = argv
-        self.create_thread(pfnAPC, dwData, 0, name="apc")
-        return 1
+        thread = emu.get_handle_table().get(hThread, objman.Thread)
+        if not thread:
+            emu.set_last_error(windefs.ERROR_INVALID_HANDLE)
+            return 0
+        return int(emu.queue_apc(thread, pfnAPC, dwData))
 
     @apihook("DuplicateHandle", argc=7)
     def DuplicateHandle(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
