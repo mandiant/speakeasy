@@ -887,6 +887,7 @@ def test_get_module_handle_finds_the_image_by_its_full_path(dll_emu: Speakeasy) 
 
 
 def test_get_module_handle_finds_a_system_module_by_its_full_path(dll_emu: Speakeasy) -> None:
+    start_process(dll_emu)
     kernel32 = call(dll_emu, "kernel32", "GetModuleHandleA", [alloc(dll_emu, b"kernel32\x00")])[0]
     buf = alloc(dll_emu, b"\xcc" * 0x400)
     _, displays = call(dll_emu, "kernel32", "GetModuleFileNameA", [kernel32, buf, 0x200])

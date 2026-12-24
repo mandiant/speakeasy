@@ -2390,15 +2390,18 @@ class Kernel32(ExceptionApis, api.ApiHandler):
                 elif not ntpath.splitext(path)[1]:
                     path += ".dll"
                 mods = [mod for mod in mods if mod.emu_path.lower() == path.lower()]
-                return mods[0].base if mods else 0
-            sname, _ = os.path.splitext(lib)
-            sname = winemu.normalize_dll_name(sname)
-            for mod in mods:
-                img = ntpath.basename(mod.emu_path)
-                fname, _ = os.path.splitext(img)
-                if fname.lower() == sname.lower():
-                    rv = mod.base
-                    break
+                rv = mods[0].base if mods else 0
+            else:
+                sname, _ = os.path.splitext(lib)
+                sname = winemu.normalize_dll_name(sname)
+                for mod in mods:
+                    img = ntpath.basename(mod.emu_path)
+                    fname, _ = os.path.splitext(img)
+                    if fname.lower() == sname.lower():
+                        rv = mod.base
+                        break
+            if not rv:
+                emu.set_last_error(windefs.ERROR_MOD_NOT_FOUND)
 
         return rv
 
