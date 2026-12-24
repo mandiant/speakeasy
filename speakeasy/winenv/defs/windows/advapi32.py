@@ -50,6 +50,33 @@ HP_HASHSIZE = 4
 
 SERVICE_ACCEPT_STOP = 0x1
 
+SID_TYPE_USER = 1
+SID_TYPE_ALIAS = 4
+SID_TYPE_WELL_KNOWN_GROUP = 5
+SID_TYPE_LABEL = 10
+
+# The name, the domain and the SID_NAME_USE of the accounts that each Windows system has, by SID.
+WELL_KNOWN_ACCOUNTS = {
+    "S-1-1-0": ("Everyone", "", SID_TYPE_WELL_KNOWN_GROUP),
+    "S-1-3-0": ("CREATOR OWNER", "", SID_TYPE_WELL_KNOWN_GROUP),
+    "S-1-5-2": ("NETWORK", "NT AUTHORITY", SID_TYPE_WELL_KNOWN_GROUP),
+    "S-1-5-4": ("INTERACTIVE", "NT AUTHORITY", SID_TYPE_WELL_KNOWN_GROUP),
+    "S-1-5-6": ("SERVICE", "NT AUTHORITY", SID_TYPE_WELL_KNOWN_GROUP),
+    "S-1-5-7": ("ANONYMOUS LOGON", "NT AUTHORITY", SID_TYPE_WELL_KNOWN_GROUP),
+    "S-1-5-11": ("Authenticated Users", "NT AUTHORITY", SID_TYPE_WELL_KNOWN_GROUP),
+    "S-1-5-18": ("SYSTEM", "NT AUTHORITY", SID_TYPE_WELL_KNOWN_GROUP),
+    "S-1-5-19": ("LOCAL SERVICE", "NT AUTHORITY", SID_TYPE_WELL_KNOWN_GROUP),
+    "S-1-5-20": ("NETWORK SERVICE", "NT AUTHORITY", SID_TYPE_WELL_KNOWN_GROUP),
+    "S-1-5-32-544": ("Administrators", "BUILTIN", SID_TYPE_ALIAS),
+    "S-1-5-32-545": ("Users", "BUILTIN", SID_TYPE_ALIAS),
+    "S-1-5-32-546": ("Guests", "BUILTIN", SID_TYPE_ALIAS),
+    "S-1-5-32-555": ("Remote Desktop Users", "BUILTIN", SID_TYPE_ALIAS),
+    "S-1-16-4096": ("Low Mandatory Level", "Mandatory Label", SID_TYPE_LABEL),
+    "S-1-16-8192": ("Medium Mandatory Level", "Mandatory Label", SID_TYPE_LABEL),
+    "S-1-16-12288": ("High Mandatory Level", "Mandatory Label", SID_TYPE_LABEL),
+    "S-1-16-16384": ("System Mandatory Level", "Mandatory Label", SID_TYPE_LABEL),
+}
+
 FIRST_PRIVILEGE_LUID = 2
 # The names of the privileges, in the order of their LUID.
 PRIVILEGE_NAMES = (

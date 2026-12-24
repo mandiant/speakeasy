@@ -353,7 +353,9 @@ def test_lookup_account_sid_reports_the_sizes(dll_emu: Speakeasy) -> None:
     assert dll_emu.mem_read(name, name_size)[-1:] == b"\x00"
     assert dll_emu.mem_read(dom, dom_size)[-1:] == b"\x00"
     assert (_dword(dll_emu, cch_name), _dword(dll_emu, cch_dom)) == (name_size - 1, dom_size - 1)
-    assert _dword(dll_emu, use) == 1
+    assert dll_emu.read_mem_string(name, 1) == "SYSTEM"
+    assert dll_emu.read_mem_string(dom, 1) == "NT AUTHORITY"
+    assert _dword(dll_emu, use) == 5
 
 
 def test_get_user_name_ex_reports_the_size(dll_emu: Speakeasy) -> None:

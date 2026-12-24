@@ -1147,6 +1147,15 @@ class AdvApi32(api.ApiHandler):
             return 0
         return 8 + 4 * self.mem_read(sid + 1, 1)[0]
 
+    def get_sid_text(self, emu, sid):
+        """Get a SID as text, such as S-1-5-18, or an empty string for an invalid address."""
+        length = self.get_sid_length(emu, sid)
+        if not length:
+            return ""
+        data = self.mem_read(sid, length)
+        subauthorities = struct.unpack_from(f"<{data[1]}I", data, 8)
+        return "-".join(["S", str(data[0]), str(int.from_bytes(data[2:8], "big")), *map(str, subauthorities)])
+
     @apihook("GetLengthSid", argc=1)
     def GetLengthSid(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
         """
@@ -1421,14 +1430,11 @@ class AdvApi32(api.ApiHandler):
         );
         """
         Sid, StringSid = argv
-        length = self.get_sid_length(emu, Sid)
-        if not length or not StringSid:
-            emu.set_last_error(windefs.ERROR_INVALID_SID if not length else windefs.ERROR_INVALID_PARAMETER)
+        text = self.get_sid_text(emu, Sid)
+        if not text or not StringSid:
+            emu.set_last_error(windefs.ERROR_INVALID_SID if not text else windefs.ERROR_INVALID_PARAMETER)
             return False
 
-        data = self.mem_read(Sid, length)
-        subauthorities = struct.unpack_from(f"<{data[1]}I", data, 8)
-        text = "-".join(["S", str(data[0]), str(int.from_bytes(data[2:8], "big")), *map(str, subauthorities)])
         cw = self.get_char_width(ctx)
         buf = self.heap_alloc((len(text) + 1) * cw, heap="LocalAlloc")
         self.write_mem_string(text, buf, cw)
@@ -1535,7 +1541,7 @@ class AdvApi32(api.ApiHandler):
         cbsid = int.from_bytes(cbsid, "little")
         ctx.args["cbSid"].display = hex(cbsid)
 
-        domain = emu.config.system.domain or ""
+        domain = emu.config.system.domain or emu.config.system.hostname
         cchdomname = self.mem_read(cchReferencedDomainName, 4)
         cbcchdomname = int.from_bytes(cchdomname, "little")
         ctx.args["cchReferencedDomainName"].display = hex(cbcchdomname)
@@ -1572,6 +1578,8 @@ class AdvApi32(api.ApiHandler):
             LPDWORD cchReferencedDomainName,
             PSID_NAME_USE peUse
         );
+
+        Only the user of the config and the well-known SIDs of WELL_KNOWN_ACCOUNTS have a name.
         """
         lpSystemName, Sid, Name, cchName, ReferencedDomainName, cchReferencedDomainName, peUse = argv
         rv = False
@@ -1585,13 +1593,29 @@ class AdvApi32(api.ApiHandler):
         if not cchName or not cchReferencedDomainName:
             return rv
 
+        sid = self.get_sid_text(emu, Sid)
+        if not sid:
+            emu.set_last_error(windefs.ERROR_INVALID_SID)
+            return rv
+        ctx.args["Sid"].display = sid
+        if sid == emu.config.user.sid:
+            user, domain, sid_type = (
+                emu.config.user.name,
+                emu.config.system.domain or emu.config.system.hostname,
+                adv32defs.SID_TYPE_USER,
+            )
+        elif sid in adv32defs.WELL_KNOWN_ACCOUNTS:
+            user, domain, sid_type = adv32defs.WELL_KNOWN_ACCOUNTS[sid]
+        else:
+            emu.set_last_error(windefs.ERROR_NONE_MAPPED)
+            return rv
+
         name_size = self.mem_read(cchName, 4)
         name_size = int.from_bytes(name_size, "little")
 
         dom_size = self.mem_read(cchReferencedDomainName, 4)
         dom_size = int.from_bytes(dom_size, "little")
 
-        user, domain = "myuser", "mydomain"
         if not Name or not ReferencedDomainName or name_size < len(user) + 1 or dom_size < len(domain) + 1:
             self.write_dword(cchName, len(user) + 1)
             self.write_dword(cchReferencedDomainName, len(domain) + 1)
@@ -1603,7 +1627,7 @@ class AdvApi32(api.ApiHandler):
         self.write_dword(cchName, len(user))
         self.write_dword(cchReferencedDomainName, len(domain))
         if peUse:
-            self.write_dword(peUse, 1)
+            self.write_dword(peUse, sid_type)
         rv = True
 
         return rv
