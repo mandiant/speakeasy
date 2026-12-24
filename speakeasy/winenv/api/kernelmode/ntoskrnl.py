@@ -3735,10 +3735,8 @@ class Ntoskrnl(api.ApiHandler):
             return ddk.STATUS_INVALID_HANDLE
         if proc is not emu.get_current_process():
             return ddk.STATUS_SUCCESS
-        mm = emu.get_address_map(BaseAddress)
-        if not mm:
+        if not emu.get_file_manager().unmap_view(BaseAddress):
             return ddk.STATUS_NOT_MAPPED_VIEW
-        self.mem_free(mm.base)
         return ddk.STATUS_SUCCESS
 
     @apihook("ZwMapViewOfSection", argc=10)

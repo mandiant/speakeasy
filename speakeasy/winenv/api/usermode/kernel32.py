@@ -1641,25 +1641,25 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             DWORD dwFreeType
         );
 
-        Speakeasy marks the region as free for the report, but does not unmap it, and always returns success.
+        Speakeasy marks the region as free for the report, but does not unmap it. An address inside an allocation
+        gives success without an effect.
         """
-        rv = 0
-
         lpAddress, dwSize, dwFreeType = argv
-        maps = emu.get_mem_maps()
-        for m in maps:
-            if m.base == lpAddress:
-                m.free = True
-                emu.clear_guard_pages(m.base, dwSize or m.size)
-                proc = emu.get_current_process()
-                if proc:
-                    self.record_process_event(proc, EventType.MEM_FREE, base=lpAddress, size=dwSize or m.size)
-                rv = True
-                break
+        mm = emu.get_address_map(lpAddress)
+        if mm is None:
+            emu.set_last_error(windefs.ERROR_INVALID_ADDRESS)
+            return False
+        if emu.get_file_manager().get_mapping_from_addr(mm.base):
+            emu.set_last_error(windefs.ERROR_INVALID_PARAMETER)
+            return False
 
-        rv = 1
-
-        return rv
+        if mm.base == lpAddress:
+            mm.free = True
+            emu.clear_guard_pages(mm.base, dwSize or mm.size)
+            proc = emu.get_current_process()
+            if proc:
+                self.record_process_event(proc, EventType.MEM_FREE, base=lpAddress, size=dwSize or mm.size)
+        return True
 
     @apihook("GetCurrentProcess", argc=0)
     def GetCurrentProcess(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -3987,17 +3987,11 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         );
         """
         (lpBaseAddress,) = argv
-        rv = False
-
-        mm = emu.get_address_map(lpBaseAddress)
-        if mm:
-            self.mem_free(lpBaseAddress)
-            rv = True
-            emu.set_last_error(windefs.ERROR_SUCCESS)
-        else:
-            emu.set_last_error(windefs.ERROR_INVALID_PARAMETER)
-
-        return rv
+        if not emu.get_file_manager().unmap_view(lpBaseAddress):
+            emu.set_last_error(windefs.ERROR_INVALID_ADDRESS)
+            return False
+        emu.set_last_error(windefs.ERROR_SUCCESS)
+        return True
 
     @apihook("GetSystemInfo", argc=1)
     def GetSystemInfo(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):

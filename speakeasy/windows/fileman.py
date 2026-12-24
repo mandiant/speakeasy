@@ -505,6 +505,19 @@ class FileManager:
         mapping.add_view(base, offset, size, perms)
         return ddk.STATUS_SUCCESS, base, size
 
+    def unmap_view(self, address: int) -> bool:
+        """Unmap the view or the image that contains ``address``, and return whether there is one."""
+        mm = self.emu.get_address_map(address)
+        if mm is None or mm.free:
+            return False
+        mapping = self.get_mapping_from_addr(mm.base)
+        if mapping:
+            del mapping.views[mm.base]
+        elif self.emu.get_mod_from_addr(mm.base) is None:
+            return False
+        self.emu.mem_free(mm.base)
+        return True
+
     def get_mapping_from_addr(self, addr):
         for fmap in self.mappings:
             if addr in fmap.views:
