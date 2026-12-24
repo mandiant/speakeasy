@@ -387,6 +387,9 @@ class User32(api.ApiHandler):
         return self.register_window_class(u32defs.WNDCLASS(emu.get_ptr_size()), lpWndClass, ctx)
 
     def register_window_class(self, wclass, address, ctx):
+        if not address:
+            self.emu.set_last_error(windefs.ERROR_NOACCESS)
+            return 0
         wclass = self.mem_cast(wclass, address)
 
         cn = None

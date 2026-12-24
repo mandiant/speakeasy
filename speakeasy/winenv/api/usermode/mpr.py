@@ -3,6 +3,7 @@
 from typing import TYPE_CHECKING
 
 import speakeasy.winenv.arch as _arch
+import speakeasy.winenv.defs.windows.windows as windefs
 from speakeasy.winenv.defs.enums import NET_RESOURCE_SCOPE, NET_RESOURCE_TYPE, WNET_OPEN_ENUM_USAGE
 from speakeasy.winenv.defs.lookup import decode
 from speakeasy.winenv.defs.windows import mpr
@@ -74,6 +75,9 @@ class Mpr(api.ApiHandler):
         );
         """
         lpLocalName, lpRemoteName, lpnLength = argv
+
+        if not lpLocalName or not lpnLength:
+            return windefs.ERROR_INVALID_ADDRESS
 
         cw = self.get_char_width(ctx)
 
