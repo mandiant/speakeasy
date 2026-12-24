@@ -28,8 +28,6 @@ GDT_FLAGS = Enum()
 GDT_FLAGS.Ring3 = 0x3
 GDT_FLAGS.Ring0 = 0
 
-DEFAULT_LOAD_ADDR = 0x40000
-
 # The machine setup allocates memory from this base, so that the input image can use its preferred base.
 # On x86, the container image must fit between this base and TEB_ADDRESS_X86.
 MACHINE_BASE = 0x7D000000
@@ -176,10 +174,6 @@ class _PeParser(pefile.PE):
 
     def __init__(self, path=None, data=None, emu_path="", fast_load=False):
         super().__init__(name=path, data=data, fast_load=fast_load)
-
-        if self.OPTIONAL_HEADER.ImageBase == 0:
-            self.relocate_image(DEFAULT_LOAD_ADDR)
-            super().__init__(name=None, data=self.write())
 
         self.file_size: int = 0
         self.base: int = self.OPTIONAL_HEADER.ImageBase
