@@ -28,6 +28,18 @@ GDT_FLAGS = Enum()
 GDT_FLAGS.Ring3 = 0x3
 GDT_FLAGS.Ring0 = 0
 
+# The data directories that the loaders read from the attributes of _PeParser.
+PARSED_DATA_DIRECTORIES = [
+    pefile.DIRECTORY_ENTRY[name]
+    for name in (
+        "IMAGE_DIRECTORY_ENTRY_EXPORT",
+        "IMAGE_DIRECTORY_ENTRY_IMPORT",
+        "IMAGE_DIRECTORY_ENTRY_RESOURCE",
+        "IMAGE_DIRECTORY_ENTRY_BASERELOC",
+        "IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT",
+    )
+]
+
 # The machine setup allocates memory from this base, so that the input image can use its preferred base.
 # On x86, the container image must fit between this base and TEB_ADDRESS_X86.
 MACHINE_BASE = 0x7D000000
@@ -170,10 +182,16 @@ def normalize_dll_name(name: str) -> str:
 
 
 class _PeParser(pefile.PE):
-    """A pefile PE with the mapped image and the imports that the loaders read."""
+    """
+    A pefile PE with the mapped image and the imports that the loaders read.
 
-    def __init__(self, path=None, data=None, emu_path="", fast_load=False):
-        super().__init__(name=path, data=data, fast_load=fast_load)
+    The parser reads only the data directories that the loaders use, because pefile raises AttributeError for some
+    valid load config directories and for some truncated debug directories.
+    """
+
+    def __init__(self, path=None, data=None, emu_path=""):
+        super().__init__(name=path, data=data, fast_load=True)
+        self.parse_data_directories(directories=PARSED_DATA_DIRECTORIES)
 
         self.file_size: int = 0
         self.base: int = self.OPTIONAL_HEADER.ImageBase
