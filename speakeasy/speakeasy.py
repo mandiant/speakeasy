@@ -781,10 +781,15 @@ class Speakeasy:
         """
         Get a registry key by path, or by handle if ``path`` is empty.
 
+        The path can have the wildcards ``*`` and ``?``. The first key that matches is the result.
+
         Returns:
             The registry key, or ``None`` if no key has the path or the handle.
         """
-        return self.emu.reg_get_key(handle=handle, path=path)
+        key: RegKey | None = self.emu.reg_get_key(handle=handle, path=path)
+        if key is None and path:
+            key = self.emu.regman.find_key(path)
+        return key
 
     def get_address_map(self, addr: int) -> MemMap | None:
         """Get the memory map that holds an address, or ``None`` if the address is not mapped."""

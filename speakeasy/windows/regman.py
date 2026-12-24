@@ -232,7 +232,15 @@ class RegistryManager:
     def get_key_from_path(self, path: str) -> RegKey | None:
         path = self.normalize_reg_path(path)
         for key in self.keys:
-            if fnmatch.fnmatch(key.get_path().lower(), path.lower()):
+            if key.get_path().lower() == path.lower():
+                return key
+        return None
+
+    def find_key(self, pattern: str) -> RegKey | None:
+        """Get the first key with a path that matches a pattern with wildcards, or None."""
+        pattern = self.normalize_reg_path(pattern).lower()
+        for key in self.keys:
+            if fnmatch.fnmatchcase(key.get_path().lower(), pattern):
                 return key
         return None
 
