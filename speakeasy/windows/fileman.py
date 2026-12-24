@@ -316,9 +316,11 @@ class FileManager:
         """
         search = search.replace("/", "\\")
         search_dir = ntpath.dirname(search)
-        pattern = ntpath.basename(search)
+        pattern = ntpath.basename(search).lower()
         if not pattern:
             return
+        # Brackets are normal characters in a Windows pattern.
+        pattern = pattern.replace("[", "[[]")
 
         search_dir_lower = search_dir.lower().rstrip("\\")
         seen = set()
@@ -333,7 +335,8 @@ class FileManager:
             is_dir = len(parts) > 1
             if child in seen:
                 continue
-            if fnmatch.fnmatch(child, pattern.lower()):
+            # A name without a dot also matches a pattern with a dot at its end, so *.* matches each name.
+            if fnmatch.fnmatch(child, pattern) or ("." not in child and fnmatch.fnmatch(child + ".", pattern)):
                 seen.add(child)
                 yield (child, is_dir)
 
