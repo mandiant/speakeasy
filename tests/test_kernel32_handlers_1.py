@@ -83,7 +83,7 @@ def test_map_view_of_file_ex_maps_at_the_requested_base(dll_emu: Speakeasy, base
     view, _ = call(dll_emu, "kernel32", "MapViewOfFileEx", [hmap, FILE_MAP_ALL_ACCESS, 0, 0, 4, base])
     if not mapped:
         assert view == 0
-        assert dll_emu.emu.get_last_error() == windefs.ERROR_INVALID_ADDRESS
+        assert dll_emu.emu.get_last_error() == windefs.ERROR_MAPPED_ALIGNMENT
         return
     assert view == (base or view) != 0
     dll_emu.mem_write(view, b"data")

@@ -105,6 +105,8 @@ VIRTUAL_ALLOC_ERRORS = {
 
 # The last error for the status of a map of a view
 MAP_VIEW_ERRORS = {
+    ddk.STATUS_MAPPED_ALIGNMENT: windefs.ERROR_MAPPED_ALIGNMENT,
+    ddk.STATUS_INVALID_VIEW_SIZE: windefs.ERROR_ACCESS_DENIED,
     ddk.STATUS_SUCCESS: windefs.ERROR_SUCCESS,
     ddk.STATUS_NO_MEMORY: windefs.ERROR_NOT_ENOUGH_MEMORY,
     ddk.STATUS_CONFLICTING_ADDRESSES: windefs.ERROR_INVALID_ADDRESS,
@@ -3969,10 +3971,6 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         if not mapping:
             emu.set_last_error(windefs.ERROR_INVALID_HANDLE)
             return 0
-        if base_address & 0xFFFF:
-            emu.set_last_error(windefs.ERROR_INVALID_ADDRESS)
-            return 0
-
         offset = (offset_high << 32) | offset_low
         perms = self.map_view_access_to_emu_perms(access, mapping.prot)
         status, base, _ = fman.map_view(mapping, offset, bytes_to_map, base_address, perms, "api.MapViewOfFile", None)

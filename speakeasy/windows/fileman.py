@@ -285,13 +285,17 @@ class FileManager:
         """
         Create a mapping of the file of ``hfile``, or of no file for NULL or INVALID_HANDLE_VALUE.
 
-        Return None if ``hfile`` is not an open file handle.
+        A size of 0 gives the size of the file. A section without a file has whole pages. Return None if ``hfile`` is
+        not an open file handle.
         """
         f = None
         if hfile and ct.c_int32(hfile).value != windefs.INVALID_HANDLE_VALUE:
             f = self.get_file(hfile)
             if f is None:
                 return None
+            size = size or f.get_size()
+        else:
+            size = -(-size // self.emu.page_size) * self.emu.page_size
         fm = FileMap(name, size, prot, f)
         self.mappings.append(fm)
         return self.new_handle(fm)
@@ -366,19 +370,24 @@ class FileManager:
         section. A view of an image has the layout of the image in memory. All its pages are readable, writable and
         executable, whatever the section headers say.
         """
+        if (offset | address) % ALLOCATION_GRANULARITY:
+            return ddk.STATUS_MAPPED_ALIGNMENT, 0, 0
         f = mapping.backed_file
         data = b""
+        is_image = f is not None and bool(mapping.prot & PAGE_PROTECTION_FLAGS.SEC_IMAGE)
+        if not is_image:
+            rest = mapping.size - offset
+            if rest <= 0 or size > rest:
+                return ddk.STATUS_INVALID_VIEW_SIZE, 0, 0
+            size = size or rest
         if f:
             data = f.get_contents()
-            if mapping.prot & PAGE_PROTECTION_FLAGS.SEC_IMAGE:
+            if is_image:
                 pe = self.emu.load_pe(data=data)
                 data, size, perms = pe.mapped_image, pe.image_size, common.PERM_MEM_RWX
             else:
-                data = data[offset : offset + size if size else None]
-                size = len(data)
+                data = data[offset : offset + size]
             tag += "." + ntpath.basename(f.path).replace(".", "_")
-        elif not size:
-            size = mapping.size - offset
 
         try:
             if address:
@@ -390,8 +399,7 @@ class FileManager:
         if address and base != address and self.emu.has_address_conflict(process, address, size):
             return ddk.STATUS_CONFLICTING_ADDRESSES, 0, 0
 
-        is_shared = not mapping.prot & PAGE_PROTECTION_FLAGS.SEC_IMAGE
-        self.emu.mem_map(size, base=base, perms=perms, tag=tag, shared=is_shared, process=process)
+        self.emu.mem_map(size, base=base, perms=perms, tag=tag, shared=not is_image, process=process)
         self.emu.mem_write(base, data)
         for view in mapping.views.values():
             if view.size == size and view.offset == offset:
