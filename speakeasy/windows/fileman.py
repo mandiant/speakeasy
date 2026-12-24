@@ -9,7 +9,6 @@ import io
 import logging
 import ntpath
 import os
-import shlex
 from typing import TYPE_CHECKING, Any
 
 import speakeasy.winenv.defs.windows.windows as windefs
@@ -17,6 +16,7 @@ from speakeasy.config import ByteFillConfig, FileEntry, FileEntryFullPath, Files
 from speakeasy.errors import FileSystemEmuError
 from speakeasy.profiler_events import EventType
 from speakeasy.windows.handles import HandleTable
+from speakeasy.winenv.api.usermode.shell32 import split_command_line
 
 if TYPE_CHECKING:
     from speakeasy.windows.objman import Process
@@ -249,7 +249,7 @@ class FileManager:
 
         cmdline = self.config.process.command_line or ""
 
-        self.emulated_binname: str = shlex.split(cmdline)[0] if cmdline else ""
+        self.emulated_binname: str = split_command_line(cmdline)[0]
 
         # When the input is a PE, load_module adds it as the first file.
         self.files: list[File] = []
