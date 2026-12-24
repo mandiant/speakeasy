@@ -5889,15 +5889,7 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             return False
 
         if lpContext:
-            # Change only the sections ContextFlags selects
-            context = seh.read_context(emu, lpContext)
-            stored = obj.get_context()
-            thread_context.copy_sections(context, stored, context.ContextFlags)
-            obj.set_context(stored)
-            if thread_context.has(context.ContextFlags, thread_context.CONTEXT_DEBUG_REGISTERS):
-                emu.set_debug_registers(obj, context)
-            if obj.process:
-                obj.process.is_modified = True
+            emu.set_thread_context(obj, lpContext)
 
         return True
 
@@ -5918,8 +5910,8 @@ class Kernel32(ExceptionApis, api.ApiHandler):
 
         if lpContext:
             if emu.get_arch() == e_arch.ARCH_X86:
-                obj.set_context(self.mem_cast(windefs.CONTEXT(emu.get_ptr_size()), lpContext))
-            if obj.process:
+                emu.set_thread_context(obj, lpContext)
+            elif obj.process:
                 obj.process.is_modified = True
 
         return True

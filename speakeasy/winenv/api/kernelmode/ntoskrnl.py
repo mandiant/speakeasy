@@ -3914,16 +3914,8 @@ class Ntoskrnl(api.ApiHandler):
         if not obj:
             return ddk.STATUS_INVALID_HANDLE
 
-        context: windefs.CONTEXT | windefs.CONTEXT64
-        if emu.get_arch() == _arch.ARCH_AMD64:
-            context = windefs.CONTEXT64(emu.get_ptr_size())
-        else:
-            context = windefs.CONTEXT(emu.get_ptr_size())
         if ThreadContext:
-            _context = self.mem_cast(context, ThreadContext)
-            obj.set_context(_context)
-            if obj.process:
-                obj.process.is_modified = True
+            emu.set_thread_context(obj, ThreadContext)
 
         return ddk.STATUS_SUCCESS
 

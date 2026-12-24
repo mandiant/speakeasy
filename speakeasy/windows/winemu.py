@@ -1860,6 +1860,22 @@ class WindowsEmulator(BinaryEmulator):
         if thread is self.get_current_thread():
             self.hardware_breakpoints.update()
 
+    def set_thread_context(self, thread: objman.Thread, address: int) -> None:
+        """
+        Change the context of thread to the CONTEXT at address, only in the sections that its ContextFlags select.
+
+        A suspended thread that has not run starts with the new context when it resumes. The registers of a thread that
+        runs do not change.
+        """
+        context = seh.read_context(self, address)
+        stored = thread.get_context()
+        thread_context.copy_sections(context, stored, context.ContextFlags)
+        thread.set_context(stored)
+        if thread_context.has(context.ContextFlags, thread_context.CONTEXT_DEBUG_REGISTERS):
+            self.set_debug_registers(thread, context)
+        if thread.process:
+            thread.process.is_modified = True
+
     def _setup_gdt(self, arch):
         """
         Map the GDT and the TEB segment, and load the segment registers.
