@@ -1373,10 +1373,10 @@ class Msvcrt(api.ApiHandler):
         (x,) = argv
 
         y = self.hex_to_double(x)
-        z = math.sin(y)
-        z = self.double_to_hex(z)
-
-        return z
+        if math.isinf(y):
+            self.set_errno(EDOM)
+            return self.double_to_hex(math.nan)
+        return self.double_to_hex(math.sin(y))
 
     @apihook("abs", argc=1, conv=e_arch.CALL_CONV_CDECL)
     def abs(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
