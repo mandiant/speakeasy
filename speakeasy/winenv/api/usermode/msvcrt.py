@@ -506,12 +506,13 @@ def render_finddata(name: str, is_dir: bool, time64: bool) -> bytes:
 
 
 STRFTIME_C_LOCALE = {"c": "%m/%d/%y %H:%M:%S", "x": "%m/%d/%y", "X": "%H:%M:%S", "z": "+0000", "Z": "UTC"}
+STRFTIME_C_LOCALE_LONG = {"c": "%A, %B %d, %Y %H:%M:%S", "x": "%A, %B %d, %Y"}
 
 
 def render_strftime(fmt: str, t: datetime) -> str:
     """
     Format a time as strftime does in the C locale, with the emulated time zone (UTC).
-    The # flag removes leading zeros.
+    The # flag removes leading zeros and spaces, and gives the long form of %c and %x.
     """
     out = []
     i = 0
@@ -528,13 +529,15 @@ def render_strftime(fmt: str, t: datetime) -> str:
         i += 3 if strip else 2
         if spec == "%":
             text = "%"
+        elif strip and spec in STRFTIME_C_LOCALE_LONG:
+            text = t.strftime(STRFTIME_C_LOCALE_LONG[spec])
         elif spec in STRFTIME_C_LOCALE:
             text = t.strftime(STRFTIME_C_LOCALE[spec])
-        elif spec in "aAbBdHIjmMpSUwWyY":
+        elif spec in "aAbBCdDeFgGhHIjmMnprRStTuUVwWyY":
             text = t.strftime("%" + spec)
         else:
             text = ""
-        out.append(text.lstrip("0") or "0" if strip and text.isdigit() else text)
+        out.append(text.lstrip(" 0") or "0" if strip and text.strip().isdigit() else text)
     return "".join(out)
 
 
