@@ -315,14 +315,13 @@ class FileManager:
         configured file paths.
         """
         search = search.replace("/", "\\")
-        search_dir = ntpath.dirname(search)
-        pattern = ntpath.basename(search).lower()
-        if not pattern:
+        if not ntpath.basename(search):
             return
+        search_dir, pattern = ntpath.split(self.get_full_path(search).lower())
         # Brackets are normal characters in a Windows pattern.
         pattern = pattern.replace("[", "[[]")
 
-        search_dir_lower = search_dir.lower().rstrip("\\")
+        search_dir_lower = search_dir.rstrip("\\")
         seen = set()
 
         for emu_path in self.walk_files():
