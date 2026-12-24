@@ -39,9 +39,11 @@ class Iphlpapi(api.ApiHandler):
         rv = 0
 
         adapters = emu.config.network.adapters
-        adapter_count = len(adapters)
+        if not adapters:
+            return windefs.ERROR_NO_DATA
 
-        size = self.iphlpapi_types.IP_ADAPTER_INFO(emu.get_ptr_size()).sizeof()
+        entry_size = self.iphlpapi_types.IP_ADAPTER_INFO(emu.get_ptr_size()).sizeof()
+        size = entry_size * len(adapters)
         if not AdapterInfo or self.read_dword(SizePointer) < size:
             self.write_dword(SizePointer, size)
             return windefs.ERROR_BUFFER_OVERFLOW
@@ -60,13 +62,9 @@ class Iphlpapi(api.ApiHandler):
             adapter_info.IpAddressList.IpMask = (adapter.subnet_mask or "").encode("utf-8")
             adapter_info.DhcpEnabled = int(bool(adapter.dhcp_enabled))
 
-            if index < adapter_count - 1:
-                ptr_next = self.mem_alloc(adapter_info.sizeof(), tag="api.struct.IP_ADAPTER_INFO")
-            else:
-                ptr_next = 0
-
-            adapter_info.Next = ptr_next
-            self.mem_write(AdapterInfo, self.get_bytes(adapter_info))
-            AdapterInfo = ptr_next
+            address = AdapterInfo + index * entry_size
+            if index < len(adapters) - 1:
+                adapter_info.Next = address + entry_size
+            self.mem_write(address, self.get_bytes(adapter_info))
 
         return rv
