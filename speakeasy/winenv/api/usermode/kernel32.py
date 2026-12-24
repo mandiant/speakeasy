@@ -80,7 +80,6 @@ FILE_MAP_COPY = 0x0001
 FILE_MAP_WRITE = 0x0002
 FILE_MAP_READ = 0x0004
 FILE_MAP_EXECUTE = 0x0020
-FILE_MAP_ALL_ACCESS = 0xF001F
 
 IMAGE_FILE_LARGE_ADDRESS_AWARE = 0x0020
 
@@ -368,11 +367,11 @@ class Kernel32(ExceptionApis, api.ApiHandler):
     def map_view_access_to_emu_perms(self, desired_access, mapping_protect):
         perms = 0
 
-        if desired_access & (FILE_MAP_READ | FILE_MAP_COPY | FILE_MAP_EXECUTE | FILE_MAP_ALL_ACCESS):
+        if desired_access & (FILE_MAP_READ | FILE_MAP_WRITE | FILE_MAP_COPY | FILE_MAP_EXECUTE):
             perms |= common.PERM_MEM_READ
-        if desired_access & (FILE_MAP_WRITE | FILE_MAP_COPY | FILE_MAP_ALL_ACCESS):
+        if desired_access & (FILE_MAP_WRITE | FILE_MAP_COPY):
             perms |= common.PERM_MEM_WRITE
-        if desired_access & (FILE_MAP_EXECUTE | FILE_MAP_ALL_ACCESS):
+        if desired_access & FILE_MAP_EXECUTE:
             perms |= common.PERM_MEM_EXEC
 
         if perms == 0:
