@@ -7,16 +7,21 @@ import fnmatch
 import hashlib
 import io
 import logging
+import mmap
 import ntpath
 import os
 import shlex
 from typing import TYPE_CHECKING, Any
 
 import speakeasy.winenv.defs.windows.windows as windefs
+from speakeasy import common
 from speakeasy.config import ByteFillConfig, FileEntry, FileEntryFullPath, FilesystemConfig, SpeakeasyConfig
-from speakeasy.errors import FileSystemEmuError
+from speakeasy.errors import FileSystemEmuError, OutOfMemoryError
+from speakeasy.memmgr import ALLOCATION_GRANULARITY
 from speakeasy.profiler_events import EventType
 from speakeasy.windows.handles import HandleTable
+from speakeasy.winenv.defs.enums import PAGE_PROTECTION_FLAGS
+from speakeasy.winenv.defs.nt import ddk
 
 if TYPE_CHECKING:
     from speakeasy.windows.objman import Process
@@ -39,6 +44,10 @@ DIRECTORY_ENV_VARS = (
     "windir",
 )
 
+
+WRITABLE_SECTION = PAGE_PROTECTION_FLAGS.PAGE_READWRITE | PAGE_PROTECTION_FLAGS.PAGE_EXECUTE_READWRITE
+# The maximum size to which a section extends its file
+MAX_FILE_EXTENSION = 0x10000000
 
 NULL_DEVICE_PREFIXES = ("\\\\.\\", "\\??\\")
 
@@ -87,6 +96,19 @@ def get_object_name_key(name):
     return name
 
 
+class SectionMemory:
+    """
+    The memory of a section on the host.
+
+    The shared views of the section use this memory, so each view shows the writes through the other views.
+    """
+
+    def __init__(self, size: int):
+        self.data: mmap.mmap = mmap.mmap(-1, size)
+        self.address: int = ct.addressof(ct.c_char.from_buffer(self.data))
+        self.is_writable: bool = False
+
+
 class FileMap:
     """Represents a memory mapped file."""
 
@@ -96,10 +118,36 @@ class FileMap:
         self.views: dict[int, MapView] = {}
         self.size: int = size
         self.prot: int = prot
+        self.memory: SectionMemory | None = None
+        self.ref_cnt: int = 0
 
     def add_view(self, base, offset, size, protect):
         view = MapView(base, offset, size, protect)
         self.views.update({base: view})
+
+
+class FileContents(io.BytesIO):
+    """The contents of a file. The File objects of all handles of the file and the sections of the file share them."""
+
+    def __init__(self, data: bytes = b""):
+        super().__init__(data)
+        self.memory: SectionMemory | None = None
+
+    def read_views(self, start: int, end: int) -> None:
+        """Get the writes of the guest through the views of the file in a range of the contents."""
+        if self.memory and self.memory.is_writable:
+            with self.getbuffer() as buffer:
+                end = min(end, len(buffer), len(self.memory.data))
+                if start < end:
+                    buffer[start:end] = self.memory.data[start:end]
+
+    def update_views(self, start: int, end: int) -> None:
+        """Show a range of the contents in the views of the file."""
+        if self.memory:
+            with self.getbuffer() as buffer:
+                end = min(end, len(buffer), len(self.memory.data))
+                if start < end:
+                    self.memory.data[start:end] = buffer[start:end]
 
 
 class File:
@@ -107,19 +155,19 @@ class File:
 
     def __init__(self, path, config=None, data=b""):
         self.path: str = path
-        self.data: io.BytesIO | None = None
+        self.data: FileContents | None = None
         self.pos: int = 0
         self.origin: File | None = None
         self.bytes_written: int = 0
         if data:
-            self.data = io.BytesIO(data)
+            self.data = FileContents(data)
         self.is_dir: bool = False
         self.append: bool = False
         self.config: FileEntry | dict[str, Any] = config if config is not None else {}
 
-    def get_buffer(self) -> io.BytesIO:
+    def get_buffer(self) -> FileContents:
         if self.data is None:
-            self.data = self.handle_file_data() if self.config else io.BytesIO()
+            self.data = self.handle_file_data() if self.config else FileContents()
         return self.data
 
     def duplicate(self):
@@ -142,6 +190,7 @@ class File:
             if not reset_pointer:
                 return b""
             self.pos = 0
+        buf.read_views(self.pos, self.pos + size if size >= 0 else self.get_size())
         buf.seek(self.pos)
         data = buf.read(size)
         self.pos = buf.tell()
@@ -149,7 +198,9 @@ class File:
 
     def get_contents(self):
         """Return all the file data and keep the file pointer."""
-        return self.get_buffer().getvalue()
+        buf = self.get_buffer()
+        buf.read_views(0, self.get_size())
+        return buf.getvalue()
 
     def seek(self, offset, whence):
         if whence not in [io.SEEK_CUR, io.SEEK_SET, io.SEEK_END]:
@@ -163,8 +214,9 @@ class File:
 
     def add_data(self, data):
         buf = self.get_buffer()
-        buf.seek(0, io.SEEK_END)
+        pos = buf.seek(0, io.SEEK_END)
         buf.write(data)
+        buf.update_views(pos, buf.tell())
         self.bytes_written += len(data)
         if self.origin:
             self.origin.bytes_written += len(data)
@@ -180,6 +232,7 @@ class File:
             self.pos = buf.seek(0, io.SEEK_END)
         buf.seek(self.pos)
         buf.write(data)
+        buf.update_views(self.pos, buf.tell())
         self.pos = buf.tell()
         self.bytes_written += len(data)
         if self.origin:
@@ -194,17 +247,17 @@ class File:
     def handle_file_data(self):
         """Get the initial data of the file from its config entry: a host file, a byte fill, or no data."""
         if not self.config:
-            return io.BytesIO(b"")
+            return FileContents(b"")
 
         path = getattr(self.config, "path", None)
         if path:
             path = normalize_response_path(path)
             with open(path, "rb") as f:
-                return io.BytesIO(f.read())
+                return FileContents(f.read())
         bf = getattr(self.config, "byte_fill", None)
         if bf:
-            return io.BytesIO(bytes([int(bf.byte, 16)]) * bf.size)
-        return io.BytesIO(b"")
+            return FileContents(bytes([int(bf.byte, 16)]) * bf.size)
+        return FileContents(b"")
 
 
 class NullDevice(File):
@@ -281,13 +334,21 @@ class FileManager:
         """
         Create a mapping of the file of ``hfile``, or of no file for NULL or INVALID_HANDLE_VALUE.
 
-        Return None if ``hfile`` is not an open file handle.
+        A size of 0 gives the size of the file. A section without a file has whole pages. Return None if ``hfile`` is
+        not an open file handle.
         """
         f = None
         if hfile and ct.c_int32(hfile).value != windefs.INVALID_HANDLE_VALUE:
             f = self.get_file(hfile)
             if f is None:
                 return None
+            size = size or f.get_size()
+            # A section that is larger than its file extends the file.
+            missing = min(size, MAX_FILE_EXTENSION) - f.get_size()
+            if prot & WRITABLE_SECTION and missing > 0:
+                f.add_data(bytes(missing))
+        else:
+            size = -(-size // self.emu.page_size) * self.emu.page_size
         fm = FileMap(name, size, prot, f)
         self.mappings.append(fm)
         return self.new_handle(fm)
@@ -348,9 +409,118 @@ class FileManager:
         """Open a new handle to the named file mapping, or return None when no mapping has the name."""
         key = get_object_name_key(name)
         for fm in self.mappings:
-            if fm.name and get_object_name_key(fm.name) == key:
+            # A mapping exists on Windows until its last handle closes and its last view is unmapped.
+            if fm.name and get_object_name_key(fm.name) == key and (fm.ref_cnt or fm.views):
                 return self.new_handle(fm)
         return None
+
+    def get_section_memory(self, mapping: FileMap) -> SectionMemory:
+        """
+        Get the memory of the section of a mapping, with the contents of its file.
+
+        All mappings of a file use the same memory. If the file grew after the first map, a larger mapping gets new
+        memory. The views that exist do not share it, and later writes through them do not reach the file.
+
+        Raises:
+            OSError: if the host does not have enough memory.
+            OverflowError: if the size is not possible on the host.
+        """
+        if mapping.memory is None:
+            page_size = self.emu.page_size
+            size = -(-mapping.size // page_size) * page_size
+            contents = mapping.backed_file.get_buffer() if mapping.backed_file else None
+            if contents is None:
+                mapping.memory = SectionMemory(size)
+            elif contents.memory and len(contents.memory.data) >= size:
+                mapping.memory = contents.memory
+            else:
+                contents.read_views(0, size)
+                mapping.memory = contents.memory = SectionMemory(size)
+                contents.update_views(0, size)
+            if mapping.prot & WRITABLE_SECTION:
+                mapping.memory.is_writable = True
+        return mapping.memory
+
+    def map_view(
+        self,
+        mapping: FileMap,
+        offset: int,
+        size: int,
+        address: int,
+        perms: int,
+        tag: str,
+        process: Process | None,
+        *,
+        is_copy: bool,
+    ) -> tuple[int, int, int]:
+        """
+        Map a view of a mapping as ``NtMapViewOfSection`` does, and return the status, the base and the size.
+
+        The view starts at ``address``, or at any free address if ``address`` is 0. A size of 0 gives the rest of the
+        section. A view of an image has the layout of the image in memory. All its pages are readable, writable and
+        executable, whatever the section headers say.
+
+        A view of an image has its own memory. ``is_copy`` also gives the view its own memory, for a view that is
+        copy-on-write. The other views share the memory of the section.
+        """
+        if (offset | address) % ALLOCATION_GRANULARITY:
+            return ddk.STATUS_MAPPED_ALIGNMENT, 0, 0
+        f = mapping.backed_file
+        data = b""
+        is_image = bool(f and mapping.prot & PAGE_PROTECTION_FLAGS.SEC_IMAGE)
+        if not is_image:
+            rest = mapping.size - offset
+            if rest <= 0 or size > rest:
+                return ddk.STATUS_INVALID_VIEW_SIZE, 0, 0
+            size = size or rest
+        if address and address + size > 1 << (8 * self.emu.get_ptr_size()):
+            return ddk.STATUS_INVALID_PARAMETER, 0, 0
+        memory = None
+        try:
+            if f and is_image:
+                pe = self.emu.load_pe(data=f.get_contents())
+                data, size, perms = pe.mapped_image, pe.image_size, common.PERM_MEM_RWX
+            else:
+                memory = self.get_section_memory(mapping)
+                if is_copy:
+                    data = memory.data[offset : offset + size]
+                    memory = None
+            if address:
+                base, size = self.emu.get_valid_ranges(size, address)
+            else:
+                base, size = self.emu.get_valid_ranges(size, alignment=ALLOCATION_GRANULARITY)
+        except (OutOfMemoryError, OSError, OverflowError):
+            return ddk.STATUS_NO_MEMORY, 0, 0
+        if address and base != address and self.emu.has_address_conflict(process, address, size):
+            return ddk.STATUS_CONFLICTING_ADDRESSES, 0, 0
+
+        if f:
+            tag += "." + ntpath.basename(f.path).replace(".", "_")
+        self.emu.mem_map(
+            size,
+            base=base,
+            perms=perms,
+            tag=tag,
+            shared=memory is not None,
+            process=process,
+            host_address=memory.address + offset if memory else None,
+        )
+        self.emu.mem_write(base, data)
+        mapping.add_view(base, offset, size, perms)
+        return ddk.STATUS_SUCCESS, base, size
+
+    def unmap_view(self, address: int) -> bool:
+        """Unmap the view or the image that contains ``address``, and return whether there is one."""
+        mm = self.emu.get_address_map(address)
+        if mm is None or mm.free:
+            return False
+        mapping = self.get_mapping_from_addr(mm.base)
+        if mapping:
+            del mapping.views[mm.base]
+        elif self.emu.get_mod_from_addr(mm.base) is None:
+            return False
+        self.emu.mem_free(mm.base)
+        return True
 
     def get_mapping_from_addr(self, addr):
         for fmap in self.mappings:

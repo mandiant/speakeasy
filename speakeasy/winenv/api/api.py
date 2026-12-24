@@ -343,6 +343,8 @@ class ApiHandler:
             windefs.MEM_COMMIT | windefs.MEM_RESERVE | windefs.MEM_RESET | windefs.MEM_RESET_UNDO
         ):
             return ddk.STATUS_INVALID_PARAMETER, 0, 0
+        if address and address + size > 1 << (8 * emu.get_ptr_size()):
+            return ddk.STATUS_INVALID_PARAMETER, 0, 0
 
         perms = self.win_perms_to_emu_perms(protect)
         guard = bool(protect & PAGE_PROTECTION_FLAGS.PAGE_GUARD)
@@ -377,14 +379,8 @@ class ApiHandler:
             base, region_size = emu.get_valid_ranges(region_size, addr=start, alignment=alignment)
         except OutOfMemoryError:
             return ddk.STATUS_NO_MEMORY, 0, 0
-        if address and base != start:
-            # All processes share one address space, so memory of the caller can take the range in another
-            # process. The allocation then moves, so that a process hollowing sample still writes its payload
-            # and resumes the target.
-            end = start + region_size
-            taken = [m for m in emu.get_mem_maps() if m.base < end and start < m.base + m.size]
-            if process is emu.get_current_process() or any(m.process is process for m in taken):
-                return ddk.STATUS_CONFLICTING_ADDRESSES, 0, 0
+        if address and base != start and emu.has_address_conflict(process, start, region_size):
+            return ddk.STATUS_CONFLICTING_ADDRESSES, 0, 0
 
         base = self.mem_alloc(region_size, base=base, tag=tag, flags=protect, perms=perms, process=process)
         if guard and process is emu.get_current_process():
@@ -611,27 +607,6 @@ class ApiHandler:
         raise ApiEmuError(f"No encoding found for char width: {width}")
 
     def mem_write(self, addr, data):
-        # A write to a view of a shared file mapping also goes to each other shared view that shows the same
-        # bytes of the section. Only the part of the write that a view covers goes to it.
-        mm = self.emu.get_address_map(addr)
-        if mm and mm.shared:
-            fm = self.emu.get_file_manager()
-            fmap = fm.get_mapping_from_addr(mm.base)
-            if fmap:
-                src = fmap.views[mm.base]
-                start = src.offset + (addr - src.base)
-                end = start + len(data)
-                for view in fmap.views.values():
-                    if view is src:
-                        continue
-                    tgt = self.emu.get_address_map(view.base)
-                    if not tgt or not tgt.shared:
-                        continue
-                    lo = max(start, view.offset)
-                    hi = min(end, view.offset + view.size)
-                    if lo < hi:
-                        self.emu.mem_write(view.base + (lo - view.offset), data[lo - start : hi - start])
-
         return self.emu.mem_write(addr, data)
 
     def read_dword(self, addr: int) -> int:

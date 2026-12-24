@@ -3,7 +3,6 @@
 import datetime
 import io
 import logging
-import ntpath
 import struct
 import uuid
 from typing import TYPE_CHECKING
@@ -15,8 +14,7 @@ import speakeasy.winenv.arch as _arch
 import speakeasy.winenv.defs.nt.ntoskrnl as ntos
 import speakeasy.winenv.defs.registry.reg as regdefs
 import speakeasy.winenv.defs.windows.windows as windefs
-from speakeasy.errors import ApiEmuError
-from speakeasy.memmgr import ALLOCATION_GRANULARITY
+from speakeasy.errors import ApiEmuError, WindowsEmuError
 from speakeasy.profiler_events import EventType
 from speakeasy.report import ErrorType, RunType
 from speakeasy.windows import objman, seh
@@ -3677,12 +3675,27 @@ class Ntoskrnl(api.ApiHandler):
             if oa.ObjectName:
                 name = self.read_unicode_string(oa.ObjectName)
                 ctx.args["ObjectAttributes"].display = name
+                hmap = fm.open_mapping(name)
+                if hmap is not None:
+                    if not oa.Attributes & ddk.OBJ_OPENIF:
+                        emu.get_handle_table().close(hmap)
+                        return ddk.STATUS_OBJECT_NAME_COLLISION
+                    self.write_ptr(SectionHandle, hmap)
+                    ctx.args["SectionHandle"].display = hex(hmap)
+                    return ddk.STATUS_OBJECT_NAME_EXISTS
 
         size = 0
         if MaximumSize:
             size = self.mem_read(MaximumSize, 8)
             size = int.from_bytes(size, "little")
-        hmap = fm.file_create_mapping(FileHandle, name, size, SectionPageProtection)
+        protect = (SectionPageProtection | AllocationAttributes) & 0xFFFFFFFF
+        f = fm.get_file(FileHandle)
+        if f and protect & PAGE_PROTECTION_FLAGS.SEC_IMAGE:
+            try:
+                emu.load_pe(data=f.get_contents())
+            except WindowsEmuError:
+                return ddk.STATUS_INVALID_IMAGE_FORMAT
+        hmap = fm.file_create_mapping(FileHandle, name, size, protect)
         if hmap is None:
             return ddk.STATUS_INVALID_HANDLE
         self.write_ptr(SectionHandle, hmap)
@@ -3730,10 +3743,8 @@ class Ntoskrnl(api.ApiHandler):
             return ddk.STATUS_INVALID_HANDLE
         if proc is not emu.get_current_process():
             return ddk.STATUS_SUCCESS
-        mm = emu.get_address_map(BaseAddress)
-        if not mm:
+        if not emu.get_file_manager().unmap_view(BaseAddress):
             return ddk.STATUS_NOT_MAPPED_VIEW
-        self.mem_free(mm.base)
         return ddk.STATUS_SUCCESS
 
     @apihook("ZwMapViewOfSection", argc=10)
@@ -3765,76 +3776,33 @@ class Ntoskrnl(api.ApiHandler):
             PageProtection,
         ) = argv
 
-        rv = ddk.STATUS_INVALID_HANDLE
         fman = emu.get_file_manager()
+        section = fman.get_mapping(SectionHandle)
+        process = emu.get_handle_table().get(ProcessHandle, objman.Process)
+        if not section or not process:
+            return ddk.STATUS_INVALID_HANDLE
 
-        sect = fman.get_mapping(SectionHandle)
-        proc_obj = emu.get_handle_table().get(ProcessHandle, objman.Process)
-        if not proc_obj:
-            return rv
+        offset = int.from_bytes(self.mem_read(SectionOffset, 8), "little") if SectionOffset else 0
+        size = self.read_ptr(ViewSize) if ViewSize else 0
+        perms = self.win_perms_to_emu_perms(PageProtection)
+        is_copy = bool(
+            PageProtection & (PAGE_PROTECTION_FLAGS.PAGE_WRITECOPY | PAGE_PROTECTION_FLAGS.PAGE_EXECUTE_WRITECOPY)
+        )
+        address = self.read_ptr(BaseAddress)
+        status, base, size = fman.map_view(
+            section, offset, size, address, perms, "api.ZwMapViewOfSection", process, is_copy=is_copy
+        )
+        if status != ddk.STATUS_SUCCESS:
+            return status
 
-        full_offset = 0
-        if SectionOffset:
-            full_offset = int.from_bytes(self.mem_read(SectionOffset, 8), "little")
-
-        bytes_to_map = 0
+        self.write_ptr(BaseAddress, base)
+        ctx.args["BaseAddress"].display = hex(base)
         if ViewSize:
-            bytes_to_map = self.read_ptr(ViewSize)
-
-        pref_address = self.read_ptr(BaseAddress)
-
-        tag_prefix = "api.ZwMapViewOfSection"
-        access = self.win_perms_to_emu_perms(PageProtection)
-        if sect:
-            buf = None
-            size = 0
-            f = sect.backed_file
-            if f and not pref_address:
-                data = f.get_contents()
-
-                if bytes_to_map != 0:
-                    data = data[full_offset : full_offset + bytes_to_map]
-
-                base, size = emu.get_valid_ranges(len(data), alignment=ALLOCATION_GRANULARITY)
-
-                buf = self.mem_alloc(base=base, size=size, perms=access, shared=True, tag="api", process=proc_obj)
-                sect.add_view(buf, full_offset, size, access)
-                mm = emu.get_address_map(buf)
-                fname = ntpath.basename(f.path)
-                fname = fname.replace(".", "_")
-                mm.tag = f"{tag_prefix}.{fname}.0x{buf:x}"
-                self.mem_write(buf, data)
-                if ViewSize:
-                    self.write_ptr(ViewSize, size)
-                ctx.args["BaseAddress"].display = hex(buf)
-                ctx.args["ViewSize"].display = hex(size)
-            elif not pref_address:
-                if bytes_to_map == 0:
-                    bytes_to_map = sect.size
-                base, size = emu.get_valid_ranges(bytes_to_map, alignment=ALLOCATION_GRANULARITY)
-                buf = self.mem_alloc(base=base, size=size, perms=access, shared=True, process=proc_obj)
-                mm = emu.get_address_map(buf)
-                mm.tag = f"{tag_prefix}.0x{buf:x}"
-                if ViewSize:
-                    self.write_ptr(ViewSize, size)
-                ctx.args["BaseAddress"].display = hex(buf)
-                ctx.args["ViewSize"].display = hex(size)
-                sect.add_view(buf, full_offset, size, access)
-            else:
-                buf = pref_address
-
-            if BaseAddress and buf:
-                rv = ddk.STATUS_SUCCESS
-                self.write_ptr(BaseAddress, buf)
-                if proc_obj and proc_obj is not emu.get_current_process():
-                    proc_obj.is_modified = True
-
-            for base, view in sect.views.items():
-                if base != buf and view.size == size and full_offset == view.offset:
-                    data = self.mem_read(base, size)
-                    self.mem_write(buf, data)
-
-        return rv
+            self.write_ptr(ViewSize, size)
+            ctx.args["ViewSize"].display = hex(size)
+        if process is not emu.get_current_process():
+            process.is_modified = True
+        return status
 
     @apihook("RtlCreateHeap", argc=6)
     def RtlCreateHeap(self, emu: "WinKernelEmulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):

@@ -735,6 +735,19 @@ class WindowsEmulator(BinaryEmulator):
         """Get whether the emulated file at path exists."""
         return self.fileman.does_file_exist(path)
 
+    def has_address_conflict(self, process, address: int, size: int) -> bool:
+        """
+        Get whether memory of ``process`` itself takes a range that is not free.
+
+        All processes share one address space, so memory of the caller can take the range in another process. The
+        allocation or the view then moves, so that a process hollowing sample still writes its payload and resumes
+        the target.
+        """
+        if process is None or process is self.get_current_process():
+            return True
+        end = address + size
+        return any(m.process is process for m in self.get_mem_maps() if m.base < end and address < m.base + m.size)
+
     def file_create_mapping(self, hfile, name, size, prot):
         """Create a memory mapping for an emulated file."""
         return self.fileman.file_create_mapping(hfile, name, size, prot)

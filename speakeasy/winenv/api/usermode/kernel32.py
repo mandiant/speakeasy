@@ -14,8 +14,7 @@ import speakeasy.winenv.arch as e_arch
 import speakeasy.winenv.defs.windows.kernel32 as k32defs
 import speakeasy.winenv.defs.windows.windows as windefs
 from speakeasy import common
-from speakeasy.errors import FileSystemEmuError, OutOfMemoryError, WindowsEmuError
-from speakeasy.memmgr import ALLOCATION_GRANULARITY
+from speakeasy.errors import FileSystemEmuError, WindowsEmuError
 from speakeasy.profiler_events import EventType
 from speakeasy.windows import fileman, objman, seh, thread_context
 from speakeasy.windows.api_registry import module_name
@@ -81,7 +80,6 @@ FILE_MAP_COPY = 0x0001
 FILE_MAP_WRITE = 0x0002
 FILE_MAP_READ = 0x0004
 FILE_MAP_EXECUTE = 0x0020
-FILE_MAP_ALL_ACCESS = 0xF001F
 
 IMAGE_FILE_LARGE_ADDRESS_AWARE = 0x0020
 
@@ -100,6 +98,16 @@ ERROR_OLD_WIN_VERSION = 1150
 
 VIRTUAL_ALLOC_ERRORS = {
     ddk.STATUS_INVALID_PARAMETER: windefs.ERROR_INVALID_PARAMETER,
+    ddk.STATUS_NO_MEMORY: windefs.ERROR_NOT_ENOUGH_MEMORY,
+    ddk.STATUS_CONFLICTING_ADDRESSES: windefs.ERROR_INVALID_ADDRESS,
+}
+
+# The last error for the status of a map of a view
+MAP_VIEW_ERRORS = {
+    ddk.STATUS_MAPPED_ALIGNMENT: windefs.ERROR_MAPPED_ALIGNMENT,
+    ddk.STATUS_INVALID_VIEW_SIZE: windefs.ERROR_ACCESS_DENIED,
+    ddk.STATUS_INVALID_PARAMETER: windefs.ERROR_INVALID_PARAMETER,
+    ddk.STATUS_SUCCESS: windefs.ERROR_SUCCESS,
     ddk.STATUS_NO_MEMORY: windefs.ERROR_NOT_ENOUGH_MEMORY,
     ddk.STATUS_CONFLICTING_ADDRESSES: windefs.ERROR_INVALID_ADDRESS,
 }
@@ -360,11 +368,11 @@ class Kernel32(ExceptionApis, api.ApiHandler):
     def map_view_access_to_emu_perms(self, desired_access, mapping_protect):
         perms = 0
 
-        if desired_access & (FILE_MAP_READ | FILE_MAP_COPY | FILE_MAP_EXECUTE | FILE_MAP_ALL_ACCESS):
+        if desired_access & (FILE_MAP_READ | FILE_MAP_WRITE | FILE_MAP_COPY | FILE_MAP_EXECUTE):
             perms |= common.PERM_MEM_READ
-        if desired_access & (FILE_MAP_WRITE | FILE_MAP_COPY | FILE_MAP_ALL_ACCESS):
+        if desired_access & (FILE_MAP_WRITE | FILE_MAP_COPY):
             perms |= common.PERM_MEM_WRITE
-        if desired_access & (FILE_MAP_EXECUTE | FILE_MAP_ALL_ACCESS):
+        if desired_access & FILE_MAP_EXECUTE:
             perms |= common.PERM_MEM_EXEC
 
         if perms == 0:
@@ -1634,25 +1642,25 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             DWORD dwFreeType
         );
 
-        Speakeasy marks the region as free for the report, but does not unmap it, and always returns success.
+        Speakeasy marks the region as free for the report, but does not unmap it. An address inside an allocation
+        gives success without an effect.
         """
-        rv = 0
-
         lpAddress, dwSize, dwFreeType = argv
-        maps = emu.get_mem_maps()
-        for m in maps:
-            if m.base == lpAddress:
-                m.free = True
-                emu.clear_guard_pages(m.base, dwSize or m.size)
-                proc = emu.get_current_process()
-                if proc:
-                    self.record_process_event(proc, EventType.MEM_FREE, base=lpAddress, size=dwSize or m.size)
-                rv = True
-                break
+        mm = emu.get_address_map(lpAddress)
+        if mm is None:
+            emu.set_last_error(windefs.ERROR_INVALID_ADDRESS)
+            return False
+        if emu.get_file_manager().get_mapping_from_addr(mm.base):
+            emu.set_last_error(windefs.ERROR_INVALID_PARAMETER)
+            return False
 
-        rv = 1
-
-        return rv
+        if mm.base == lpAddress:
+            mm.free = True
+            emu.clear_guard_pages(mm.base, dwSize or mm.size)
+            proc = emu.get_current_process()
+            if proc:
+                self.record_process_event(proc, EventType.MEM_FREE, base=lpAddress, size=dwSize or mm.size)
+        return True
 
     @apihook("GetCurrentProcess", argc=0)
     def GetCurrentProcess(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -3891,9 +3899,6 @@ class Kernel32(ExceptionApis, api.ApiHandler):
             DWORD dwMaximumSizeLow,
             LPCTSTR lpName
         );
-
-        Speakeasy does not look up a named mapping that exists. Each call makes a new mapping and sets the last
-        error to ERROR_SUCCESS, never to ERROR_ALREADY_EXISTS.
         """
         hFile, lpFileMappingAttributes, flProtect, dwMaximumSizeHigh, dwMaximumSizeLow, lpName = argv
 
@@ -3906,6 +3911,10 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         if lpName:
             name = self.read_mem_string(lpName, cw)
             ctx.args["lpName"].display = name
+            hmap = emu.get_file_manager().open_mapping(name)
+            if hmap is not None:
+                emu.set_last_error(windefs.ERROR_ALREADY_EXISTS)
+                return hmap
 
         f = None
         if hFile and ct.c_int32(hFile).value != windefs.INVALID_HANDLE_VALUE:
@@ -3960,86 +3969,17 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         """
         fman = emu.get_file_manager()
         mapping = fman.get_mapping(hmap)
-        tag_prefix = "api.MapViewOfFile"
-        buf = 0
-
-        def get_view_range(size):
-            if not base_address:
-                return emu.get_valid_ranges(size, alignment=ALLOCATION_GRANULARITY)
-            base, size = emu.get_valid_ranges(size, base_address)
-            return (base, size) if base == base_address else (0, size)
-
-        if mapping and base_address & 0xFFFF:
-            emu.set_last_error(windefs.ERROR_INVALID_ADDRESS)
-        elif mapping:
-            f = mapping.backed_file
-            full_offset = (offset_high << 32) | offset_low
-            size = 0
-            view_perms = self.map_view_access_to_emu_perms(access, mapping.prot)
-            if f:
-                data = f.get_contents()
-                if bytes_to_map != 0:
-                    data = data[full_offset : full_offset + bytes_to_map]
-                else:
-                    data = data[full_offset:]
-
-                fname = ntpath.basename(f.path)
-                fname = fname.replace(".", "_")
-
-                # If the call to CreateFileMapping (done before calling this API)
-                # has beed done with SEC_IMAGE protection, the mapping is not
-                # done as a contigous stream of bytes, but it is mapped as
-                # PE file
-                pe_mapping = mapping.prot & PAGE_PROTECTION_FLAGS.SEC_IMAGE
-                if pe_mapping:
-                    # Now map the file as PE file
-                    pe = emu.load_pe(data=data)
-                    base, size = get_view_range(pe.image_size)
-                    if not base:
-                        emu.set_last_error(windefs.ERROR_INVALID_ADDRESS)
-                        return 0
-
-                    emu.mem_map(pe.image_size, base=base, perms=view_perms, tag=f"{tag_prefix}.{fname}.0x{base:x}")
-                    mapping.add_view(base, full_offset, size, access)
-                    self.mem_write(base, pe.mapped_image)
-                    buf = base
-                else:
-                    # Just copy the bytes as they are
-                    base, size = get_view_range(len(data))
-                    if not base:
-                        emu.set_last_error(windefs.ERROR_INVALID_ADDRESS)
-                        return 0
-
-                    buf = self.mem_alloc(base=base, size=size, perms=view_perms, shared=True)
-                    mm = emu.get_address_map(buf)
-                    mm.tag = f"{tag_prefix}.{fname}.0x{buf:x}"
-                    mapping.add_view(buf, full_offset, size, access)
-                    self.mem_write(buf, data)
-                    emu.set_last_error(windefs.ERROR_SUCCESS)
-            else:
-                if not bytes_to_map:
-                    bytes_to_map = mapping.size - full_offset
-                try:
-                    base, size = get_view_range(bytes_to_map)
-                except OutOfMemoryError:
-                    emu.set_last_error(windefs.ERROR_NOT_ENOUGH_MEMORY)
-                    return 0
-                if not base:
-                    emu.set_last_error(windefs.ERROR_INVALID_ADDRESS)
-                    return 0
-                buf = self.mem_alloc(base=base, size=size, perms=view_perms, tag=tag_prefix, shared=True)
-                emu.set_last_error(windefs.ERROR_SUCCESS)
-                mapping.add_view(buf, full_offset, size, access)
-
-            for base, view in mapping.views.items():
-                if base != buf and view.size == size and full_offset == view.offset:
-                    data = self.mem_read(base, size)
-                    self.mem_write(buf, data)
-
-        else:
+        if not mapping:
             emu.set_last_error(windefs.ERROR_INVALID_HANDLE)
-
-        return buf
+            return 0
+        offset = (offset_high << 32) | offset_low
+        perms = self.map_view_access_to_emu_perms(access, mapping.prot)
+        is_copy = access & (FILE_MAP_COPY | FILE_MAP_WRITE) == FILE_MAP_COPY
+        status, base, _ = fman.map_view(
+            mapping, offset, bytes_to_map, base_address, perms, "api.MapViewOfFile", None, is_copy=is_copy
+        )
+        emu.set_last_error(MAP_VIEW_ERRORS[status])
+        return base
 
     @apihook("UnmapViewOfFile", argc=1)
     def UnmapViewOfFile(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
@@ -4049,17 +3989,11 @@ class Kernel32(ExceptionApis, api.ApiHandler):
         );
         """
         (lpBaseAddress,) = argv
-        rv = False
-
-        mm = emu.get_address_map(lpBaseAddress)
-        if mm:
-            self.mem_free(lpBaseAddress)
-            rv = True
-            emu.set_last_error(windefs.ERROR_SUCCESS)
-        else:
-            emu.set_last_error(windefs.ERROR_INVALID_PARAMETER)
-
-        return rv
+        if not emu.get_file_manager().unmap_view(lpBaseAddress):
+            emu.set_last_error(windefs.ERROR_INVALID_ADDRESS)
+            return False
+        emu.set_last_error(windefs.ERROR_SUCCESS)
+        return True
 
     @apihook("GetSystemInfo", argc=1)
     def GetSystemInfo(self, emu: "Win32Emulator", argv: list[int], ctx: api.ApiContext = api.NO_CONTEXT):
