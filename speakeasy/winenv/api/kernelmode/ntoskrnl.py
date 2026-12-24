@@ -1938,10 +1938,13 @@ class Ntoskrnl(api.ApiHandler):
             NTSTATUS ExitStatus
         );
         """
-        # ExitStatus = argv[0]
+        (ExitStatus,) = argv
 
-        rv = ddk.STATUS_SUCCESS
-        return rv
+        thread = emu.get_current_thread()
+        if not thread:
+            return ddk.STATUS_INVALID_PARAMETER
+        emu.terminate_thread(thread, ExitStatus)
+        return ddk.STATUS_SUCCESS
 
     @apihook("IoRegisterBootDriverReinitialization", argc=3)
     def IoRegisterBootDriverReinitialization(
