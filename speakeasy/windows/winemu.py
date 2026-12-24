@@ -2672,7 +2672,7 @@ class WindowsEmulator(BinaryEmulator):
             target_module = self.get_mod_by_name(target_name)
             if target_module is None:
                 target_module = self.load_module_by_name(target_name)
-            ref = int(name[1:]) if name.startswith("#") and name[1:].isdigit() else name
+            ref = int(name[1:]) if name.startswith("#") and name[1:].isdecimal() else name
             return self.resolve_export(target_module, ref, _seen=seen, strict=True)
         if entry.export.kind == "data":
             self._initialize_api_data(entry)
