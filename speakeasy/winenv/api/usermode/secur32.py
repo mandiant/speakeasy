@@ -30,6 +30,8 @@ class Secur32(api.ApiHandler):
             LPTSTR lpNameBuffer,
             PULONG nSize
         );
+
+        Only NameSamCompatible and NameDisplay give a name. The other formats need a domain controller.
         """
         NameFormat, lpNameBuffer, nSize = argv
 
@@ -38,6 +40,11 @@ class Secur32(api.ApiHandler):
         ctx.args["NameFormat"].display = decode(EXTENDED_NAME_FORMAT, NameFormat)
 
         user_name = emu.config.user.name
+        if NameFormat == EXTENDED_NAME_FORMAT.NameSamCompatible:
+            user_name = f"{emu.config.system.domain or emu.config.system.hostname}\\{user_name}"
+        elif NameFormat != EXTENDED_NAME_FORMAT.NameDisplay:
+            emu.set_last_error(windefs.ERROR_NONE_MAPPED)
+            return 0
         user_name_len = len(user_name)
 
         ctx.args["lpNameBuffer"].display = user_name
