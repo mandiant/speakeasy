@@ -738,8 +738,8 @@ class Ws2_32(api.ApiHandler):
         if pServiceName:
             service_name = self.read_string(pServiceName)
             ctx.args["pServiceName"].display = service_name
-            if service_name.isnumeric():
-                port = int(service_name)
+            if re.fullmatch("[0-9]{1,10}", service_name):
+                port = int(service_name) & 0xFFFF
             elif service_name in winsock.SERVICE_PORTS:
                 port = winsock.SERVICE_PORTS[service_name]
             else:
