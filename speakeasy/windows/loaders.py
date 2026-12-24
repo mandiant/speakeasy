@@ -400,6 +400,14 @@ class InitRoutine:
         return (self.module.base, DLL_PROCESS_ATTACH, 0)
 
 
+def _get_data_directory(pe: Any, index: int) -> tuple[int, int]:
+    """Get the RVA and the size of a data directory. They are 0 if the PE has fewer directories."""
+    directories = pe.OPTIONAL_HEADER.DATA_DIRECTORY
+    if index >= len(directories):
+        return 0, 0
+    return directories[index].VirtualAddress, directories[index].Size
+
+
 def _delay_import_directory(pe: Any) -> tuple[int, bytes, list[int]]:
     """
     Check the raw delay import descriptors, because pefile accepts malformed descriptors.
@@ -412,10 +420,7 @@ def _delay_import_directory(pe: Any) -> tuple[int, bytes, list[int]]:
         ValueError: if a descriptor or its tables are outside the image or not terminated,
             or the attributes of a descriptor are not valid for the architecture.
     """
-    if len(pe.OPTIONAL_HEADER.DATA_DIRECTORY) <= 13:
-        return 0, b"", []
-    directory = pe.OPTIONAL_HEADER.DATA_DIRECTORY[13]
-    rva, size = directory.VirtualAddress, directory.Size
+    rva, size = _get_data_directory(pe, 13)
     if not rva and not size:
         return 0, b"", []
     if not rva or size < 32 or rva + size > pe.image_size:
@@ -689,8 +694,7 @@ class PeLoader:
             parsed_delay = ()
             # Write back the raw descriptors also when they are not valid, because pefile
             # can change old VA fields to RVAs.
-            directory = pe.OPTIONAL_HEADER.DATA_DIRECTORY[13]
-            delay_rva, size = directory.VirtualAddress, directory.Size
+            delay_rva, size = _get_data_directory(pe, 13)
             delay_raw = b""
             if delay_rva > 0 and delay_rva + size <= pe.image_size:
                 try:
@@ -808,9 +812,9 @@ class PeLoader:
                     self._optional_error("export entry", error)
 
         resource_directory = None
-        resources = pe.OPTIONAL_HEADER.DATA_DIRECTORY[2]
-        if resources.VirtualAddress and resources.Size:
-            resource_directory = (resources.VirtualAddress, resources.Size)
+        resource_rva, resource_size = _get_data_directory(pe, 2)
+        if resource_rva and resource_size:
+            resource_directory = (resource_rva, resource_size)
 
         tls_callbacks: list[int] = []
         tls_directory: int | None = None
