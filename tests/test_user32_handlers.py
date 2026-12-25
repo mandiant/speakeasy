@@ -519,11 +519,6 @@ def test_get_class_info_returns_registered_class(
         assert got.cbSize == result.sizeof()
         assert got.hIconSm == 0x4444
     assert call(se, "user32", api_name, [wc.hInstance, atom, out])[0]
-    lowercase_name = b"testclass\x00" if suffix == "A" else "testclass\x00".encode("utf-16le")
-    assert call(se, "user32", api_name, [wc.hInstance, alloc(se, lowercase_name), out])[0]
-    start_process(se)
-    assert call(se, "user32", api_name, [0, name_ptr, out])[0] == 0
-    assert se.emu.get_last_error() == 1411
 
 
 @pytest.mark.parametrize("fixture", ["dll_emu", "dll64_emu"])
@@ -541,19 +536,6 @@ def test_get_class_info_returns_system_class_procedure(
     assert call(se, "user32", api_name, [0x400000, alloc(se, name), out])[0]
     got = se.mem_cast(result_type(se.get_ptr_size()), out)
     assert got.lpfnWndProc == se.emu.get_proc("user32", f"DefWindowProc{suffix}")
-
-
-def test_get_class_info_finds_a_global_class_without_an_instance(dll_emu: Speakeasy) -> None:
-    name = alloc(dll_emu, b"GlobalClass\x00")
-    wc = u32defs.WNDCLASS(4)
-    wc.style = 0x4000  # CS_GLOBALCLASS
-    wc.hInstance = 0x400000
-    wc.lpfnWndProc = 0x401000
-    wc.lpszClassName = name
-    assert call(dll_emu, "user32", "RegisterClassA", [alloc(dll_emu, wc.get_bytes())])[0]
-    out = alloc(dll_emu, b"\x00" * wc.sizeof())
-    assert call(dll_emu, "user32", "GetClassInfoA", [0, name, out])[0]
-    assert dll_emu.mem_cast(u32defs.WNDCLASS(4), out).lpfnWndProc == 0x401000
 
 
 @pytest.mark.parametrize("api_name", ["GetClassInfoA", "GetClassInfoW", "GetClassInfoExA", "GetClassInfoExW"])

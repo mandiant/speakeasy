@@ -57,7 +57,6 @@ RT_STRING = 6
 
 WS_POPUP = 0x80000000
 WS_CHILD = 0x40000000
-CS_GLOBALCLASS = 0x4000
 
 SYSTEM_WINDOW_CLASSES = frozenset({"BUTTON", "COMBOBOX", "EDIT", "LISTBOX", "MDICLIENT", "SCROLLBAR", "STATIC"})
 WINDOW_CLASS_FIELDS = (
@@ -418,6 +417,8 @@ class User32(api.ApiHandler):
 
         For common system controls, Speakeasy returns the class name and DefWindowProc so that
         a superclass can forward messages through CallWindowProc. The remaining fields are zero.
+
+        Speakeasy ignores hInstance and compares the name of a registered class as CreateWindowEx does, with case.
         """
         return self.get_class_info(emu, argv, ctx, extended=False)
 
@@ -435,28 +436,12 @@ class User32(api.ApiHandler):
         cw = self.get_char_width(ctx)
         class_name = self.read_mem_string(lpClassName, cw) if lpClassName > 0xFFFF else lpClassName
         registered = self.sessman.get_window_class(class_name)
-        if not registered and isinstance(class_name, str):
-            registered = next(
-                (
-                    window_class
-                    for name, window_class in self.sessman.window_classes.items()
-                    if isinstance(name, str) and name.casefold() == class_name.casefold()
-                ),
-                None,
-            )
-        if (
-            registered
-            and registered.wclass.hInstance
-            and not hInstance
-            and not registered.wclass.style & CS_GLOBALCLASS
-        ):
-            registered = None
 
         result_type = u32defs.WNDCLASSEX if extended else u32defs.WNDCLASS
         result = result_type(emu.get_ptr_size())
         if extended:
             # GetClassInfoEx leaves the caller's cbSize unchanged.
-            result.cbSize = int.from_bytes(self.mem_read(lpWndClass, 4), "little")
+            result.cbSize = self.read_dword(lpWndClass)
         if registered:
             for field in WINDOW_CLASS_FIELDS:
                 setattr(result, field, getattr(registered.wclass, field))
