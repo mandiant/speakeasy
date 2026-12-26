@@ -1,5 +1,6 @@
 # Copyright (C) 2020 FireEye, Inc. All Rights Reserved.
 
+import dataclasses
 import hashlib
 import logging
 import ntpath
@@ -31,7 +32,13 @@ from speakeasy.windows.loaders import (
     get_prot_string,
 )
 from speakeasy.windows.sessman import SessionManager
-from speakeasy.windows.winemu import REPORT_ARCHES, WindowsEmulator, execution_scope, get_export_aliases
+from speakeasy.windows.winemu import (
+    REPORT_ARCHES,
+    WindowsEmulator,
+    execution_scope,
+    get_export_aliases,
+    get_page_protection_runs,
+)
 from speakeasy.winenv.api.usermode.kernel32 import PROCESSOR_COUNT
 from speakeasy.winenv.api.usermode.shell32 import split_command_line
 from speakeasy.winenv.codepage import encode_ansi
@@ -771,6 +778,25 @@ class Win32Emulator(WindowsEmulator):
         module = self._get_image_module(mm)
         return module is not None and module._image.source != "synthetic"
 
+    def _split_by_page_perms(self, parts):
+        """Split report regions where page permissions differ."""
+        native_to_perms = {n: p for p, n in self.emu_eng.perms.items()}
+        regions = list(self.get_mem_regions())
+        for part in parts:
+            pages = {}
+            for page in range(part.base, part.base + part.size, self.page_size):
+                for start, end, native in regions:
+                    if start <= page <= end:
+                        pages[page - part.base] = self.guard_pages.get(page, native_to_perms[native])
+                        break
+            runs = get_page_protection_runs(pages, self.page_size)
+            if len(runs) <= 1:
+                yield dataclasses.replace(part, perms=runs[0].perms) if runs else part
+                continue
+            for run in runs:
+                size = min(run.size, part.size - run.offset)
+                yield dataclasses.replace(part, base=part.base + run.offset, size=size, perms=run.perms)
+
     def _capture_memory_layout(self, run: Run) -> None:
         """Record the memory layout and the loaded modules in the report of the run."""
         capture_dumps = self.config.memory.final_contents and self.profiler is not None
@@ -785,7 +811,7 @@ class Win32Emulator(WindowsEmulator):
                     data = self.mem_read(mm.base, mm.size)
                 except Exception:
                     data = None
-            for part in self.get_region_parts(mm):
+            for part in self._split_by_page_perms(self.get_region_parts(mm)):
                 region: dict[str, Any] = {
                     "base": part.base,
                     "size": part.size,

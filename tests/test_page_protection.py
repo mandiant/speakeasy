@@ -11,7 +11,7 @@ from speakeasy.winenv.defs.nt import ddk
 from speakeasy.winenv.defs.windows import windows as windefs
 from tests.guest_harness import Deref, get_api, guest_call, read_pointer
 from tests.handler_harness import alloc, call, start_process
-
+from speakeasy.profiler import Run
 PAGE = 0x1000
 RX = common.PERM_MEM_RX
 RW = common.PERM_MEM_RW
@@ -148,8 +148,8 @@ def test_commit_changes_the_perms_of_the_region_in_the_memory_layout(config) -> 
     assert commit_base == base
     run = report.runs[0]
     assert run.memory is not None
-    [region] = [r for r in run.memory.layout if r.tag == "api.VirtualAlloc"]
-    assert (region.base, region.size, region.permissions) == (base, 4 * PAGE, "rw-")
+    regions = [(r.base, r.size, r.permissions) for r in run.memory.layout if r.tag == "api.VirtualAlloc"]
+    assert regions == [(base, PAGE, "rw-"), (base + PAGE, 3 * PAGE, "---")]
 
 
 @pytest.mark.parametrize("fixture", ["dll_emu", "dll64_emu"])
@@ -277,3 +277,16 @@ def test_memory_events_have_the_permissions_of_the_layout_region(config) -> None
     assert last_events == {rw: (EventType.MEM_ALLOC, "rw-"), rx: (EventType.MEM_PROTECT, "r-x")}
     regions = {region.base: region.permissions for region in run.memory.layout}
     assert {base: regions[base] for base in last_events} == {rw: "rw-", rx: "r-x"}
+
+def test_memory_layout_splits_a_region_with_different_page_perms(config) -> None:
+    with Speakeasy(config=config) as se:
+        se.load_shellcode(data=bytes(PAGE), arch="x86")
+        emu = se.emu
+        base = emu.mem_map(3 * PAGE, perms=RW, tag="test.boxes")
+        emu.protect_pages(base + PAGE, PAGE, common.PERM_MEM_READ)
+
+        report = Run()
+        emu._capture_memory_layout(report)
+        boxes = [r for r in report.memory_regions if base <= r["base"] < base + 3 * PAGE]
+        layout = [(r["base"], r["size"], r["permissions"]) for r in boxes]
+        assert layout == [(base, PAGE, "rw-"), (base + PAGE, PAGE, "r--"), (base + 2 * PAGE, PAGE, "rw-")]
